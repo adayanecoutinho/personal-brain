@@ -191,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
 def _serve_public(args: argparse.Namespace, domains: list[str] | None) -> int:
     from .auth.app import build_authenticated_server, wrap_app
     from .auth.config import load_auth_config, missing_auth_settings
+    from .auth.logging import configure_auth_logging
 
     if args.transport != "http":
         print("error: --auth requires --transport http", file=sys.stderr)
@@ -204,6 +205,7 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None) -> int:
     app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper)
     import uvicorn
 
+    configure_auth_logging()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

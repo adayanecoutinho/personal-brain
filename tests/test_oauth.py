@@ -9,10 +9,15 @@ import importlib.util
 import io
 import logging
 import os
+import re
+import socket
 import sqlite3
+import subprocess
 import sys
 import time
-from contextlib import closing
+import urllib.error
+import urllib.request
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -26,7 +31,7 @@ from starlette.testclient import TestClient
 from personal_brain.auth.app import build_authenticated_server, wrap_app
 from personal_brain.auth.config import load_auth_config, missing_auth_settings
 from personal_brain.auth.github import FakeGitHubIdentity
-from personal_brain.auth.logging import LOGIN_OK
+from personal_brain.auth.logging import LOGIN_DENIED, LOGIN_OK, configure_auth_logging
 from personal_brain.auth.pages import safe_form_action_origin
 from personal_brain.auth.scopes import DOMAIN_SCOPES
 from personal_brain.auth.security import digest, new_token
@@ -779,6 +784,146 @@ def test_log_check_passes_after_full_auth_flow(tmp_path, db):
             assert value not in logs
     finally:
         logger.removeHandler(handler)
+
+
+
+_AUTH_EVENT_LINE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z (auth\.[a-z_.]+) ([a-z_]+)$"
+)
+
+
+@contextmanager
+def _auth_event_logs():
+    """Capture auth event lines using the production logger setup."""
+    stream = io.StringIO()
+    log = logging.getLogger("personal_brain.auth")
+    saved_handlers = list(log.handlers)
+    saved_level = log.level
+    saved_propagate = log.propagate
+    log.handlers.clear()
+    configure_auth_logging(stream=stream)
+    try:
+        yield stream
+    finally:
+        for handler in list(log.handlers):
+            log.removeHandler(handler)
+            handler.close()
+        log.handlers[:] = saved_handlers
+        log.setLevel(saved_level)
+        log.propagate = saved_propagate
+
+
+def _event_lines(stream: io.StringIO, name: str) -> list[str]:
+    lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+    matched = []
+    for line in lines:
+        found = _AUTH_EVENT_LINE.fullmatch(line)
+        assert found, f"unexpected auth log line: {line!r}"
+        if found.group(1) == name:
+            matched.append(line)
+    return matched
+
+
+def test_refused_login_logs_auth_login_denied(tmp_path, db):
+    http, _, _, _ = _client_app(tmp_path, db)
+    with _auth_event_logs() as stream:
+        denied = http.get("/oauth/github/callback", params={"state": "missing", "code": "x"})
+    assert denied.status_code == 403
+    lines = _event_lines(stream, LOGIN_DENIED)
+    assert len(lines) == 1
+    assert lines[0].endswith(f" {LOGIN_DENIED} denied")
+
+
+def test_successful_login_logs_auth_login_ok(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    with _auth_event_logs() as stream:
+        tokens = _full_login(http, provider)
+    assert tokens["access_token"]
+    lines = _event_lines(stream, LOGIN_OK)
+    assert len(lines) == 1
+    assert lines[0].endswith(f" {LOGIN_OK} ok")
+    blob = stream.getvalue()
+    assert tokens["access_token"] not in blob
+    assert tokens["refresh_token"] not in blob
+    assert tokens["client_id"] not in blob
+    assert tokens["client_secret"] not in blob
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_uvicorn_request_logs_stay_hidden(tmp_path):
+    port = _free_port()
+    log_path = tmp_path / "server.log"
+    env = {**os.environ, **_env()}
+    log = log_path.open("w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "personal_brain.cli",
+            "serve",
+            "--transport",
+            "http",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--records",
+            str(EXAMPLES),
+            "--db",
+            str(tmp_path / "index.db"),
+            "--auth",
+            "--auth-db",
+            str(tmp_path / "auth.db"),
+            "--public-url",
+            PUBLIC_URL,
+        ],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(150):
+            try:
+                urllib.request.urlopen(f"{base}/health", timeout=1)
+                break
+            except OSError:
+                if proc.poll() is not None:
+                    raise RuntimeError(log_path.read_text(encoding="utf-8"))
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("auth server did not start")
+        with urllib.request.urlopen(f"{base}/health", timeout=3) as response:
+            assert response.status == 200
+        try:
+            req = urllib.request.Request(
+                f"{base}/mcp",
+                data=b"{}",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(req, timeout=3)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 401
+        else:
+            raise AssertionError("POST /mcp without a token should be 401")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        log.close()
+    logs = log_path.read_text(encoding="utf-8", errors="replace")
+    assert "GET /health" not in logs
+    assert "POST /mcp" not in logs
+    assert "HTTP/1.1" not in logs
 
 
 def test_private_mode_is_unchanged_without_auth_flag(db):

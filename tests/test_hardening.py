@@ -41,7 +41,6 @@ from personal_brain.records import (
 from personal_brain.search import read_entry
 from personal_brain.uploads import (
     CLAIM_TTL_SECONDS,
-    STAGED_TTL_SECONDS,
     PurgeScheduler,
     UploadStore,
 )
@@ -239,7 +238,7 @@ def test_hourly_purge_with_a_simulated_clock(tmp_path):
     assert scheduler.tick() is True  # first tick purges at once
     ticks.now += 1800
     assert scheduler.tick() is False  # not before an hour
-    wall.now += STAGED_TTL_SECONDS + 1
+    wall.now += CLAIM_TTL_SECONDS + 1
     ticks.now += 1800
     assert staged.exists()
     assert scheduler.tick() is True
@@ -500,3 +499,255 @@ def test_check_deploy_refuses_any_writable_mount_on_the_private_service():
     assert "brain-private must mount /mnt/data read-only (:ro)" in module.check(compose, "public")
     private["volumes"] = ["records:/data/records:ro", "index-private:/data/index", "/srv/x:/mnt/x:ro"]
     assert module.check(compose, "public") == []
+
+
+# --- second review (pedido 032) ------------------------------------------------------------------
+
+BOUNDARY = "fictionalboundary"
+MULTIPART = {"content-type": f"multipart/form-data; boundary={BOUNDARY}"}
+FILE_HEAD = (
+    f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
+    "Content-Type: application/pdf\r\n\r\n"
+).encode()
+CLOSING = f"\r\n--{BOUNDARY}--\r\n".encode()
+
+
+def _incoming(tmp_path):
+    return list((tmp_path / "uploads" / "staging").glob(".incoming-*"))
+
+
+def test_a_complete_body_is_accepted(tmp_path):
+    server, http, *_ = _setup(tmp_path)
+    link = _call(server, "create_upload_link", {"domain": "health"})
+    assert http.post(link["url"].removeprefix(PUBLIC_URL), content=FILE_HEAD + PDF + CLOSING, headers=MULTIPART).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        FILE_HEAD + PDF,  # cut inside the file, no closing boundary
+        FILE_HEAD + PDF + f"\r\n--{BOUNDARY}".encode(),  # cut at the boundary line
+        FILE_HEAD + PDF + f"\r\n--{BOUNDARY}\r\n".encode(),  # part ended, message not closed
+    ],
+    ids=["no-boundary", "cut-boundary", "message-not-closed"],
+)
+def test_a_truncated_body_is_not_a_received_upload(tmp_path, body):
+    server, http, *_ = _setup(tmp_path)
+    link = _call(server, "create_upload_link", {"domain": "health"})
+    response = http.post(link["url"].removeprefix(PUBLIC_URL), content=body, headers=MULTIPART)
+    assert response.status_code == 400
+    assert _incoming(tmp_path) == []
+    assert not [p for p in (tmp_path / "uploads" / "staging").iterdir()]
+    assert _call(server, "add_entry", {**entry(), "attachments": [link["upload_id"]]}) == {
+        "error": "upload_not_received"
+    }
+
+
+def _asgi_scope(path):
+    return {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+        "scheme": "https", "path": path, "raw_path": path.encode(), "root_path": "",
+        "query_string": b"", "server": ("brain.example.invalid", 443), "client": ("127.0.0.1", 50000),
+        "headers": [(b"host", b"brain.example.invalid"), (b"content-type", MULTIPART["content-type"].encode())],
+    }
+
+
+def test_a_cancelled_upload_leaves_no_incoming_file(tmp_path):
+    server, *_ = _setup(tmp_path)
+    link = _call(server, "create_upload_link", {"domain": "health"})
+    app = wrap_app(server.streamable_http_app(), PEPPER)
+
+    async def scenario():
+        sent = False
+        hang = asyncio.Event()
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": FILE_HEAD + PDF, "more_body": True}
+            await hang.wait()  # the phone stops talking, the request is cancelled
+            return {"type": "http.disconnect"}
+
+        async def send(_message):
+            return None
+
+        task = asyncio.ensure_future(app(_asgi_scope(link["url"].removeprefix(PUBLIC_URL)), receive, send))
+        for _ in range(200):
+            if _incoming(tmp_path):
+                break
+            await asyncio.sleep(0.01)
+        assert _incoming(tmp_path), "the partial file should exist while the body is arriving"
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert _incoming(tmp_path) == []
+
+
+def test_a_failed_purge_logs_an_event_without_a_path(tmp_path, monkeypatch):
+    stream = __import__("io").StringIO()
+    count = len(events.logger.handlers)
+    events.configure_event_logging(stream=stream)
+    try:
+        store = UploadStore(tmp_path / "uploads", PEPPER)
+
+        def boom():
+            raise OSError(2, "No such file", CANARY_PATH)
+
+        monkeypatch.setattr(store, "purge", boom)
+        assert PurgeScheduler(store, clock=Clock(0.0)).tick() is True  # the loop goes on
+    finally:
+        for handler in events.logger.handlers[count:]:
+            events.logger.removeHandler(handler)
+    assert "uploads.purge_failed error" in stream.getvalue()
+    assert "CANARYPATH" not in stream.getvalue()
+
+
+def test_an_unclaimed_upload_is_purged_after_30_minutes_not_24_hours(tmp_path):
+    wall = Clock()
+    store = UploadStore(tmp_path / "uploads", PEPPER, clock=wall)
+    upload_id = _staged(store)
+    wall.now += CLAIM_TTL_SECONDS - 1
+    assert store.purge() == 0
+    wall.now += 2
+    assert store.purge() == 1
+    assert not (tmp_path / "uploads" / "staging" / upload_id).exists()
+
+
+def test_a_symlinked_domain_folder_is_refused(tmp_path):
+    root, _repo = make_repo(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    root.joinpath("health").rename(elsewhere)
+    (elsewhere / "attachments").mkdir()
+    (elsewhere / "attachments" / "a.pdf").write_bytes(PDF)
+    (root / "health").symlink_to(elsewhere, target_is_directory=True)
+    from personal_brain.records import attachments_dir
+
+    assert attachments_dir(root, "health") is None
+    assert attachment_path(root, "health", "a.pdf") is None
+
+
+def test_the_log_ref_is_prefixed_for_domain_separation():
+    import hashlib
+    import hmac
+
+    record_id = "2026-07-14-fictional-aaaa"
+    events.set_ref_key("key-one")
+    try:
+        ref = events.record_ref(record_id)
+    finally:
+        events.set_ref_key(None)
+    expected = hmac.new(b"key-one", b"log-ref:" + record_id.encode(), hashlib.sha256).hexdigest()[:16]
+    bare = hmac.new(b"key-one", record_id.encode(), hashlib.sha256).hexdigest()[:16]
+    assert ref == expected and ref != bare
+
+
+def test_the_pending_limit_holds_across_concurrent_stores(tmp_path):
+    import threading
+
+    stores = [UploadStore(tmp_path / "uploads", PEPPER) for _ in range(4)]  # separate locks
+    results = []
+    gate = threading.Barrier(12)
+
+    def worker(store):
+        gate.wait()
+        results.append(store.create_upload("health", SUBJECT))
+
+    threads = [threading.Thread(target=worker, args=(stores[n % 4],)) for n in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sum(isinstance(r, tuple) for r in results) == 5
+    assert results.count("too_many_pending_uploads") == 7
+
+
+def test_limited_receive_is_gone():
+    assert not hasattr(attachment_routes, "limited_receive")
+    assert not hasattr(attachment_routes, "RequestTooLarge")
+
+
+# --- proxy headers and the rate limit ---------------------------------------------------------------
+
+
+def _stack(monkeypatch, allowed):
+    """The same stack uvicorn builds: ProxyHeadersMiddleware around the rate limit."""
+    import uvicorn
+
+    from personal_brain.cli import proxy_options
+
+    environ = {"FORWARDED_ALLOW_IPS": allowed} if allowed else {}
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    config = uvicorn.Config(RateLimitMiddleware(app, max_requests=2), **proxy_options(environ))
+    config.load()
+    return TestClient(config.loaded_app)  # the client host of TestClient is "testclient"
+
+
+def test_with_forwarded_allow_ips_each_forwarded_client_has_its_own_bucket(monkeypatch):
+    http = _stack(monkeypatch, "testclient")
+    first = {"X-Forwarded-For": "203.0.113.10"}
+    second = {"X-Forwarded-For": "203.0.113.20"}
+    assert [http.get("/upload/t", headers=first).status_code for _ in range(3)] == [200, 200, 429]
+    assert http.get("/upload/t", headers=second).status_code == 200  # not blocked by the first
+
+
+def test_without_forwarded_allow_ips_the_header_is_ignored(monkeypatch):
+    http = _stack(monkeypatch, None)
+    codes = [
+        http.get("/upload/t", headers={"X-Forwarded-For": f"203.0.113.{n}"}).status_code for n in range(3)
+    ]
+    assert codes == [200, 200, 429]  # one bucket for the proxy address
+
+
+def test_a_proxy_not_in_the_list_is_not_trusted(monkeypatch):
+    http = _stack(monkeypatch, "192.0.2.1")
+    codes = [
+        http.get("/upload/t", headers={"X-Forwarded-For": f"203.0.113.{n}"}).status_code for n in range(3)
+    ]
+    assert codes == [200, 200, 429]
+
+
+@pytest.mark.parametrize("value", ["*", "10.0.0.2,*", " * "])
+def test_forwarded_allow_ips_never_accepts_a_wildcard(value):
+    from personal_brain.cli import proxy_options
+
+    with pytest.raises(ValueError):
+        proxy_options({"FORWARDED_ALLOW_IPS": value})
+
+
+def test_proxy_options_pass_the_value_to_uvicorn():
+    from personal_brain.cli import proxy_options
+
+    assert proxy_options({}) == {}
+    assert proxy_options({"FORWARDED_ALLOW_IPS": "  "}) == {}
+    assert proxy_options({"FORWARDED_ALLOW_IPS": "10.0.0.2"}) == {
+        "proxy_headers": True,
+        "forwarded_allow_ips": "10.0.0.2",
+    }
+
+
+def test_serve_refuses_a_wildcard_before_starting(tmp_path, monkeypatch, capsys):
+    from personal_brain.cli import main
+
+    root, _repo = make_repo(tmp_path)
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    for name, value in {
+        "GITHUB_CLIENT_ID": "fictional-id",
+        "GITHUB_CLIENT_SECRET": "fictional-secret",
+        "ALLOWED_GITHUB_USER_ID": "1",
+        "TOKEN_PEPPER": PEPPER,
+    }.items():
+        monkeypatch.setenv(name, value)
+    code = main([
+        "serve", "--db", str(tmp_path / "x.db"), "--records", str(root), "--transport", "http",
+        "--auth", "--public-url", PUBLIC_URL, "--auth-db", str(tmp_path / "auth.db"),
+    ])
+    assert code == 1
+    assert "never '*'" in capsys.readouterr().err

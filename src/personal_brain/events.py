@@ -7,8 +7,8 @@ types never reach these lines.
 The record id itself is `<date>-<slug of title>-<random>` (ADR 017), so logging it
 would log the date and part of the title. A plain hash would not help either: dates
 and titles have few variations, so it could be guessed. The line carries
-`ref=<16 hex>` instead: an HMAC-SHA256 of the id keyed with TOKEN_PEPPER, truncated
-to 16 hex digits. Without the pepper, the log reveals nothing about the record.
+`ref=<16 hex>` instead: an HMAC-SHA256 of `log-ref:<id>` keyed with TOKEN_PEPPER,
+truncated to 16 hex digits. Without the pepper, the log reveals nothing about the record.
 Without a key (a local writer with no TOKEN_PEPPER), no reference is logged.
 """
 
@@ -31,9 +31,11 @@ ENTRY_REJECTED = "entry.rejected"
 ATTACHMENT_UPLOADED = "attachment.uploaded"
 ATTACHMENT_REJECTED = "attachment.rejected"
 ATTACHMENT_DOWNLOADED = "attachment.downloaded"
+UPLOADS_PURGE_FAILED = "uploads.purge_failed"
 
 _MARK = "_personal_brain_events"
 REF_HEX_CHARS = 16
+REF_PREFIX = b"log-ref:"  # domain separation: the pepper is also the key of other digests
 _ref_key: bytes | None = None
 _SAFE_CODE = frozenset("abcdefghijklmnopqrstuvwxyz_")
 
@@ -64,7 +66,7 @@ def configure_event_logging(*, stream: TextIO | None = None, ref_key: str | None
 def record_ref(record_id: str) -> str | None:
     if _ref_key is None:
         return None
-    mac = hmac.new(_ref_key, record_id.encode("utf-8"), hashlib.sha256)
+    mac = hmac.new(_ref_key, REF_PREFIX + record_id.encode("utf-8"), hashlib.sha256)
     return mac.hexdigest()[:REF_HEX_CHARS]
 
 

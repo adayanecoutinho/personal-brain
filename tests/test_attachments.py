@@ -7,7 +7,6 @@ import io
 import json
 import re
 
-import pytest
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
@@ -24,18 +23,13 @@ from writehelpers import (
 )
 
 from personal_brain import events
-from personal_brain.attachment_routes import (
-    MAX_REQUEST_BYTES,
-    RequestTooLarge,
-    limited_receive,
-)
 from personal_brain.auth.app import wrap_app
 from personal_brain.filetypes import detect_type
 from personal_brain.gitrepo import GitError, GitRepo
 from personal_brain.migrate import plan_migration, run_migration
 from personal_brain.records import DOMAINS, parse_record, validate_records
 from personal_brain.search import read_entry, search
-from personal_brain.uploads import STAGED_TTL_SECONDS, UploadStore
+from personal_brain.uploads import CLAIM_TTL_SECONDS, UploadStore
 
 ALL = sorted(DOMAINS)
 SUBJECT = str(ALLOWED_ID)
@@ -113,29 +107,6 @@ def test_upload_type_ignores_the_name_and_the_declared_type(tmp_path):
 
 
 # --- size limit ----------------------------------------------------------------
-
-
-def test_a_16_mb_file_is_refused_while_it_is_still_being_read():
-    chunk = b"\x00" * (1024 * 1024)
-    total_chunks = 32
-    sent = 0
-
-    async def receive():
-        nonlocal sent
-        sent += 1
-        return {"type": "http.request", "body": chunk, "more_body": sent < total_chunks}
-
-    wrapped = limited_receive(receive, MAX_REQUEST_BYTES)
-
-    async def drain():
-        while True:
-            message = await wrapped()
-            if not message.get("more_body"):
-                return
-
-    with pytest.raises(RequestTooLarge):
-        asyncio.run(drain())
-    assert sent == 16  # stopped at the first megabyte past the limit, not at 32
 
 
 def test_upload_route_refuses_16_mb(tmp_path):
@@ -297,7 +268,7 @@ def test_a_failed_commit_leaves_neither_record_nor_original(tmp_path, monkeypatc
     assert uploads.staged(link["upload_id"], "health", SUBJECT).path.is_file()
 
 
-def test_an_unclaimed_staged_file_is_deleted_after_24_hours(tmp_path):
+def test_an_unclaimed_staged_file_is_deleted_after_30_minutes(tmp_path):
     clock = Clock()
     uploads = _store(tmp_path, clock)
     token, upload_id = uploads.create_upload("health", SUBJECT)
@@ -305,7 +276,7 @@ def test_an_unclaimed_staged_file_is_deleted_after_24_hours(tmp_path):
     uploads.incoming_path(upload_id).write_bytes(PDF)
     uploads.stage(upload_id, "application/pdf")
     staged = tmp_path / "uploads" / "staging" / upload_id
-    clock.now += STAGED_TTL_SECONDS - 60
+    clock.now += CLAIM_TTL_SECONDS - 60
     uploads.purge()
     assert staged.exists()
     clock.now += 120

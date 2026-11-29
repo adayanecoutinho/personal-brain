@@ -245,7 +245,6 @@ class Writer:
             return []
         if self.uploads is None:
             raise WriteError("upload_not_received")
-        self.uploads.purge()
         staged: list[StagedUpload] = []
         for upload_id in entry.attachments:
             found = self.uploads.staged(upload_id, entry.domain, subject)

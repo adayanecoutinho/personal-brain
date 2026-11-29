@@ -36,7 +36,7 @@ Rules for the link:
 - **Secret.** The token in the URL has 32 random bytes and is stored only as an HMAC digest with `TOKEN_PEPPER`, like the OAuth tokens.
 - **Short-lived.** It is valid for 10 minutes, accepts one file, and works once.
 - **Bound.** It is tied to the domain and to the OAuth subject that asked for it. `add_entry` refuses an `upload_id` from another domain.
-- **Clean-up.** A staged file that no `add_entry` claims within 24 hours is deleted, without a commit.
+- **Clean-up.** `add_entry` accepts an upload received at most 30 minutes earlier. A staged file that no `add_entry` claims within those 30 minutes is deleted, without a commit, by a purge that runs once an hour (so it can stay on disk up to about 90 minutes, but it can no longer be attached). A failed purge logs `uploads.purge_failed`.
 
 Rules for the file:
 - **Types:** PDF, JPEG, PNG and HEIC. The server detects the type from the first bytes and ignores both the name and the type sent by the phone.
@@ -102,7 +102,8 @@ Rules for the file:
   - a used or expired link is refused;
   - an `upload_id` from another domain is refused;
   - the record and its original land in one commit, and a failed commit leaves neither behind;
-  - an unclaimed staged file is deleted after 24 hours;
+  - an unclaimed staged file is deleted after 30 minutes;
+  - a body cut before the closing boundary is refused as `upload_not_received` and leaves no file;
   - `invalid_attachment` covers a name with a path and a missing file;
   - the migration only changes the front matter;
   - a download needs the read scope;

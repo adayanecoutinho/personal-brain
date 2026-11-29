@@ -144,7 +144,7 @@ issued keep their scopes. **After removing a write scope, run
 
 - An upload link works for 10 minutes and for one file. `add_entry` must claim
   the received file within 30 minutes; an unclaimed file is deleted by an
-  hourly clean-up after 24 hours.
+  hourly clean-up (so after 30 minutes, within the next hour).
 - At most 5 upload links can be open per user, and uploads are refused with
   `staging_full` once `/data/uploads` holds 200 MB.
 - `/upload/` and `/download/` are rate-limited like `/authorize`, per prefix.
@@ -178,4 +178,20 @@ per client address, on `/authorize`, `/token` and `/oauth/github/callback`, and
 on every path under `/upload/` and `/download/` (one bucket per prefix).
 A request over the limit receives `429` with `Retry-After: 60`. This is not a
 substitute for limits at the reverse proxy.
+
+Behind the proxy (Traefik in Coolify), every connection comes from the proxy's
+address, so without more setup all clients share one bucket and a client with no
+token could use up the limit for the owner's own uploads and downloads. Set
+`FORWARDED_ALLOW_IPS` in the `brain-public` service to the **address of the proxy
+on the Coolify network** (for example the proxy container's IP, or the subnet's
+single address). The process then passes `proxy_headers=True` and
+`forwarded_allow_ips=<value>` to uvicorn, which reads the client address from
+`X-Forwarded-For` only when the request comes from that address. Rules:
+
+- **Never use `*`.** It would trust the header from any caller, and a client could pick
+  its own bucket and dodge the limit. The process refuses to start with `*`.
+- Without the variable the behaviour is the one above: one bucket per peer address,
+  and `X-Forwarded-For` is ignored.
+- The proxy must overwrite `X-Forwarded-For` (Traefik does) and the service must not
+  be reachable except through the proxy.
 

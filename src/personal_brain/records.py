@@ -151,13 +151,16 @@ def is_plain_file_name(name: str) -> bool:
 
 
 def attachments_dir(root: Path, domain: str) -> Path | None:
-    """`<root>/<domain>/attachments`, or None if it is a symlink or resolves elsewhere."""
-    folder = root / domain / ATTACHMENTS_FOLDER
-    if folder.is_symlink():
+    """`<root>/<domain>/attachments`, or None if the domain folder or it is a link elsewhere."""
+    domain_dir = root / domain
+    folder = domain_dir / ATTACHMENTS_FOLDER
+    if domain_dir.is_symlink() or folder.is_symlink():
         return None
     try:
-        expected = (root / domain).resolve() / ATTACHMENTS_FOLDER
-        if folder.exists() and folder.resolve() != expected:
+        real_root = root.resolve()
+        if domain_dir.exists() and domain_dir.resolve() != real_root / domain:
+            return None
+        if folder.exists() and folder.resolve() != real_root / domain / ATTACHMENTS_FOLDER:
             return None
     except OSError:
         return None

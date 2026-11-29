@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -287,6 +288,11 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher
     if missing:
         print("error: --auth is missing: " + ", ".join(missing), file=sys.stderr)
         return 1
+    try:
+        options = proxy_options(os.environ)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     config = load_auth_config(public_url=args.public_url, auth_db=args.auth_db)
     uploads = None
     if writer is not None:
@@ -304,8 +310,22 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher
     import uvicorn
 
     configure_auth_logging()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", **options)
     return 0
+
+
+def proxy_options(environ) -> dict:
+    """uvicorn options for the proxy in front of the public service.
+
+    Without FORWARDED_ALLOW_IPS nothing changes. With it, X-Forwarded-For is trusted from
+    those addresses only, so the rate limit sees the client and not the proxy. Never `*`.
+    """
+    value = (environ.get("FORWARDED_ALLOW_IPS") or "").strip()
+    if not value:
+        return {}
+    if "*" in value:
+        raise ValueError("FORWARDED_ALLOW_IPS must list the proxy address, never '*'")
+    return {"proxy_headers": True, "forwarded_allow_ips": value}
 
 
 if __name__ == "__main__":

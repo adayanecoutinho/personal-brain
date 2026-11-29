@@ -16,13 +16,13 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import events
 from .auth.security import digest, new_id, new_token
 
 LINK_TTL_SECONDS = 10 * 60
-# add_entry claims a received file within 30 minutes (a stale link is not reused).
+# add_entry claims a received file within 30 minutes (a stale upload is not reused). The
+# hourly purge deletes what is still unclaimed after the same 30 minutes.
 CLAIM_TTL_SECONDS = 30 * 60
-# An unclaimed staged file is deleted after 24 hours (hourly purge).
-STAGED_TTL_SECONDS = 24 * 60 * 60
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_PENDING_LINKS = 5
 MAX_STAGING_BYTES = 200 * 1024 * 1024
@@ -101,17 +101,19 @@ class UploadStore:
 
     # --- upload links -----------------------------------------------------
 
+    def _pending(self, conn: sqlite3.Connection, subject: str, now: int) -> int:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM upload_links WHERE subject = ? AND claimed = 0 AND ("
+            " (used = 0 AND expires_at >= ?)"
+            " OR (received_at IS NOT NULL AND received_at >= ?))",
+            (subject, now, now - CLAIM_TTL_SECONDS),
+        ).fetchone()
+        return int(row[0])
+
     def pending_count(self, subject: str) -> int:
         """Links of `subject` still open: not used yet, or received and not claimed."""
-        now = self._now()
         with closing(self._connect()) as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM upload_links WHERE subject = ? AND claimed = 0 AND ("
-                " (used = 0 AND expires_at >= ?)"
-                " OR (received_at IS NOT NULL AND received_at >= ?))",
-                (subject, now, now - CLAIM_TTL_SECONDS),
-            ).fetchone()
-        return int(row[0])
+            return self._pending(conn, subject, self._now())
 
     def staging_bytes(self) -> int:
         total = 0
@@ -123,13 +125,19 @@ class UploadStore:
         return total
 
     def create_upload(self, domain: str, subject: str) -> tuple[str, str] | str:
-        """Return (token for the URL, upload_id for add_entry), or an error code."""
+        """Return (token for the URL, upload_id for add_entry), or an error code.
+
+        The count and the insert share one write transaction, so two requests cannot
+        both pass the limit.
+        """
         token = new_token()
         upload_id = new_id(12)
         now = self._now()
-        if self.pending_count(subject) >= MAX_PENDING_LINKS:
-            return TOO_MANY_PENDING_UPLOADS
         with self._lock, closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if self._pending(conn, subject, now) >= MAX_PENDING_LINKS:
+                conn.rollback()
+                return TOO_MANY_PENDING_UPLOADS
             conn.execute(
                 "INSERT INTO upload_links (token_digest, upload_id, domain, subject, created_at, expires_at)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
@@ -228,8 +236,9 @@ class UploadStore:
             leftover.unlink(missing_ok=True)
 
     def purge(self) -> int:
-        """Delete staged files no add_entry claimed within 24 hours, and stale links."""
-        cutoff = self._now() - STAGED_TTL_SECONDS
+        """Delete staged files no add_entry claimed within 30 minutes, and stale links."""
+        now = self._now()
+        cutoff = now - CLAIM_TTL_SECONDS
         removed = 0
         with self._lock, closing(self._connect()) as conn:
             rows = conn.execute(
@@ -243,11 +252,12 @@ class UploadStore:
                     path.unlink()
                     removed += 1
             conn.execute(
-                "DELETE FROM upload_links WHERE created_at < ? AND (claimed = 1 OR received_at IS NULL"
-                " OR received_at < ?)",
-                (cutoff, cutoff),
+                "DELETE FROM upload_links WHERE claimed = 1 AND created_at < ?"
+                " OR (received_at IS NULL AND expires_at < ?)"
+                " OR (received_at IS NOT NULL AND received_at < ?)",
+                (cutoff, cutoff, cutoff),
             )
-            conn.execute("DELETE FROM download_links WHERE expires_at < ?", (self._now(),))
+            conn.execute("DELETE FROM download_links WHERE expires_at < ?", (now,))
             conn.commit()
         for leftover in self.staging.glob(".incoming-*"):
             try:
@@ -314,8 +324,8 @@ class PurgeScheduler:
         self._last = now
         try:
             self.store.purge()
-        except Exception:  # noqa: BLE001, S110 - a failed purge must not stop the loop or log a path
-            pass
+        except Exception:  # noqa: BLE001 - a failed purge must not stop the loop or log a path
+            events.event(events.UPLOADS_PURGE_FAILED, "error")
         return True
 
     def start(self, poll_seconds: float = PURGE_POLL_SECONDS) -> None:

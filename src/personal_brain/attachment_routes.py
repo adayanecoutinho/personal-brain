@@ -87,10 +87,6 @@ _PAGE = """<!DOCTYPE html>
 """
 
 
-class RequestTooLarge(Exception):
-    pass
-
-
 def _page(title: str, content: str, status_code: int = 200) -> HTMLResponse:
     return html_auth_response(_PAGE.format(title=html.escape(title), content=content), status_code)
 
@@ -112,22 +108,6 @@ def upload_form(action: str) -> str:
     )
 
 
-def limited_receive(receive, limit: int):
-    """Stop reading the request body as soon as it goes past `limit` bytes."""
-    seen = 0
-
-    async def wrapped():
-        nonlocal seen
-        message = await receive()
-        if message["type"] == "http.request":
-            seen += len(message.get("body", b""))
-            if seen > limit:
-                raise RequestTooLarge
-        return message
-
-    return wrapped
-
-
 class StreamingUpload:
     """Writes the single `file` part of a multipart body into `incoming`, as it arrives.
 
@@ -142,6 +122,9 @@ class StreamingUpload:
         self.head = b""
         self.error: str | None = None
         self.files = 0
+        self.part_ended = False  # the file part was closed by its boundary
+        self.ended = False  # the closing boundary of the message arrived
+        self.aborted = False
         self._out = None
         self._is_file = False
         self._header_field = b""
@@ -157,6 +140,7 @@ class StreamingUpload:
                 "on_headers_finished": self._headers_finished,
                 "on_part_data": self._part_data,
                 "on_part_end": self._part_end,
+                "on_end": self._end,
             },
         )
 
@@ -183,6 +167,8 @@ class StreamingUpload:
             if self.files > 1:
                 self.error = self.error or UPLOAD_NOT_RECEIVED
                 return
+            if self.aborted:
+                return
             self._is_file = True
             self._out = open(self.incoming, "xb")  # noqa: SIM115 - closed in _part_end/close
 
@@ -202,13 +188,23 @@ class StreamingUpload:
         self._out.write(chunk)
 
     def _part_end(self) -> None:
+        if self._is_file:
+            self.part_ended = True
         self._is_file = False
         if self._out is not None:
             self._out.close()
             self._out = None
 
+    def _end(self) -> None:
+        self.ended = True
+
+    @property
+    def complete(self) -> bool:
+        """One file part, closed by its boundary, inside a message that was closed too."""
+        return self.error is None and self.files == 1 and self.part_ended and self.ended
+
     def feed(self, chunk: bytes) -> None:
-        if self.error:
+        if self.error or self.aborted:
             return
         try:
             self.parser.write(chunk)
@@ -243,28 +239,35 @@ async def _receive_upload(request: Request, store: UploadStore, upload_id: str) 
         return STAGING_FULL
     upload = StreamingUpload(boundary, store.incoming_path(upload_id), budget)
     read = 0
+    staged = False
     try:
-        async for chunk in request.stream():
-            read += len(chunk)
-            if read > MAX_REQUEST_BYTES:
-                upload.error = upload.error or TOO_LARGE
-            if upload.error:
-                break  # stop reading at once; nothing more is accepted
-            await run_in_threadpool(upload.feed, chunk)
-    except Exception:  # noqa: BLE001 - client went away mid-upload
-        upload.error = upload.error or UPLOAD_NOT_RECEIVED
-    await run_in_threadpool(upload.close)
-    if upload.error is None and upload.files != 1:
-        upload.error = UPLOAD_NOT_RECEIVED
-    if upload.error is None:
-        media_type = detect_type(upload.head)
-        if media_type is None:
-            upload.error = UNSUPPORTED_TYPE
-        else:
-            await run_in_threadpool(store.stage, upload_id, media_type)
-            return None
-    await run_in_threadpool(upload.discard)
-    return upload.error
+        try:
+            async for chunk in request.stream():
+                read += len(chunk)
+                if read > MAX_REQUEST_BYTES:
+                    upload.error = upload.error or TOO_LARGE
+                if upload.error:
+                    break  # stop reading at once; nothing more is accepted
+                await run_in_threadpool(upload.feed, chunk)
+        except Exception:  # noqa: BLE001 - client went away mid-upload
+            upload.error = upload.error or UPLOAD_NOT_RECEIVED
+        await run_in_threadpool(upload.close)
+        if upload.error is None and not upload.complete:
+            upload.error = UPLOAD_NOT_RECEIVED  # truncated body, a missing or a second file
+        if upload.error is None:
+            media_type = detect_type(upload.head)
+            if media_type is None:
+                upload.error = UNSUPPORTED_TYPE
+            else:
+                await run_in_threadpool(store.stage, upload_id, media_type)
+                staged = True
+        return upload.error
+    finally:
+        if not staged:
+            # Any exit without a staged file, including CancelledError: no await here, so
+            # a cancellation cannot interrupt the clean-up.
+            upload.aborted = True
+            upload.discard()
 
 
 def _download_target(store: UploadStore, records_dir: Path, token: str) -> Path | None:

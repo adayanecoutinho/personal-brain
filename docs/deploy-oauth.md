@@ -148,7 +148,11 @@ issued keep their scopes. **After removing a write scope, run
 
 ### Upload and download links
 
-- An upload link works for 10 minutes and for one file. `add_entry` must claim
+- An upload link works for 10 minutes and for one file. It is used only when the
+  file arrives whole and passes the checks; a cut, cancelled or refused upload
+  frees the link for another try, up to 3 tries. A second POST while one is
+  still receiving gets `upload_in_progress` (409); a try that has been receiving
+  for more than 2 minutes counts as abandoned. `add_entry` must claim
   the received file within 30 minutes; an unclaimed file is deleted by an
   hourly clean-up (so after 30 minutes, within the next hour).
 - At most 5 upload links can be open per user, and uploads are refused with
@@ -157,6 +161,10 @@ issued keep their scopes. **After removing a write scope, run
   the user to go back to the chat and say "enviei". Reloading it never sends the
   file again. Opening a link that already received a file shows
   "Este link já recebeu um arquivo"; any other dead link says it expired.
+- An `attachment.rejected upload_not_received` event carries one fixed reason:
+  `no_boundary`, `no_file_part` (no file part, a second one, or a body that does
+  not parse), `empty_file`, `truncated_body` or `client_disconnected`. Never a
+  name, a size or content.
 - `/upload/` and `/download/` are rate-limited like `/authorize`, per prefix.
 - `personal-brain auth revoke-all --auth-db /data/auth/auth.db --uploads /data/uploads`
   also invalidates every open upload and download link and deletes unclaimed

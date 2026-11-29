@@ -39,6 +39,11 @@ REF_PREFIX = b"log-ref:"  # domain separation: the pepper is also the key of oth
 _ref_key: bytes | None = None
 _SAFE_CODE = frozenset("abcdefghijklmnopqrstuvwxyz_")
 
+# Why an upload came back as `upload_not_received`. A closed list: no content, size or name.
+REJECT_REASONS = frozenset(
+    {"no_boundary", "no_file_part", "empty_file", "truncated_body", "client_disconnected"}
+)
+
 
 def set_ref_key(pepper: str | None) -> None:
     """Key for the record references in log lines (TOKEN_PEPPER)."""
@@ -70,10 +75,18 @@ def record_ref(record_id: str) -> str | None:
     return mac.hexdigest()[:REF_HEX_CHARS]
 
 
-def event(name: str, result: str = "ok", record_id: str | None = None) -> None:
-    """Log one event. `result` is "ok" or an error code; a ref only for a well-formed id."""
+def event(
+    name: str, result: str = "ok", record_id: str | None = None, reason: str | None = None
+) -> None:
+    """Log one event. `result` is "ok" or an error code; a ref only for a well-formed id.
+
+    `reason` must be one of REJECT_REASONS, else it is dropped: nothing else can reach the line.
+    """
     if not result or not set(result) <= _SAFE_CODE:
         result = "error"
+    if reason in REJECT_REASONS:
+        logger.info("%s %s reason=%s", name, result, reason)
+        return
     ref = record_ref(record_id) if record_id is not None and ID_PATTERN.match(record_id) else None
     if ref is not None:
         logger.info("%s %s ref=%s", name, result, ref)

@@ -16,10 +16,10 @@ from pathlib import Path
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from . import events
-from .auth.pages import html_auth_response
+from .auth.pages import apply_auth_headers, html_auth_response
 from .filetypes import (
     EXTENSIONS,
     HEAD_BYTES,
@@ -37,6 +37,7 @@ from .uploads import (
     UNSUPPORTED_TYPE,
     UPLOAD_EXPIRED,
     UPLOAD_NOT_RECEIVED,
+    UPLOAD_USED,
     UploadStore,
 )
 
@@ -45,6 +46,7 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES
 
 _STATUS = {
+    UPLOAD_USED: 410,
     UPLOAD_EXPIRED: 410,
     UPLOAD_NOT_RECEIVED: 400,
     UNSUPPORTED_TYPE: 415,
@@ -52,7 +54,12 @@ _STATUS = {
     STAGING_FULL: 507,
 }
 
+# Where a successful upload lands (303 after the POST), so a reload never sends the file again.
+DONE_PATH = "/upload/done"
+DONE_MESSAGE = "Arquivo recebido. Volte para o chat e diga 'enviei.'"
+
 _MESSAGES = {
+    UPLOAD_USED: "Este link já recebeu um arquivo. Volte para o chat e diga 'enviei.'",
     UPLOAD_EXPIRED: "Este link expirou ou já foi usado. Peça um novo link no chat.",
     UPLOAD_NOT_RECEIVED: "Nenhum arquivo foi recebido. Peça um novo link no chat.",
     UNSUPPORTED_TYPE: "Tipo de arquivo não aceito. Envie PDF, JPEG, PNG ou HEIC.",
@@ -76,7 +83,10 @@ _PAGE = """<!DOCTYPE html>
   <title>{title}</title>
   <style>
     body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #1a1a1a; max-width: 32rem; }}
-    button {{ margin-top: 1rem; }}
+    label.pick {{ display: block; margin-top: 1.5rem; padding: 1.25rem 1rem; font-size: 1.25rem; font-weight: 600;
+      text-align: center; border: 2px solid #1a1a1a; border-radius: 0.75rem; }}
+    input[type=file] {{ display: block; width: 100%; margin-top: 1rem; font-size: 1rem; }}
+    button {{ display: block; width: 100%; margin-top: 1.5rem; padding: 1rem; font-size: 1.25rem; }}
   </style>
 </head>
 <body>
@@ -93,7 +103,8 @@ def _page(title: str, content: str, status_code: int = 200) -> HTMLResponse:
 
 def _rejected(code: str) -> HTMLResponse:
     events.event(events.ATTACHMENT_REJECTED, code)
-    return _page("Envio recusado", f"<p>{html.escape(_MESSAGES[code])}</p>", _STATUS[code])
+    title = "Link já usado" if code == UPLOAD_USED else "Envio recusado"
+    return _page(title, f"<p>{html.escape(_MESSAGES[code], quote=False)}</p>", _STATUS[code])
 
 
 def upload_form(action: str) -> str:
@@ -102,7 +113,8 @@ def upload_form(action: str) -> str:
         "<p>Escolha a foto ou o PDF original. O arquivo fica guardado no servidor "
         "e só entra no registro quando o assistente gravar a anotação.</p>\n"
         f'  <form method="post" enctype="multipart/form-data" action="{html.escape(action, quote=True)}">\n'
-        f'    <input type="file" name="file" accept="{accept}" required>\n'
+        '    <label class="pick" for="file">Escolher foto ou PDF</label>\n'
+        f'    <input type="file" id="file" name="file" accept="{accept}" required>\n'
         '    <button type="submit">Enviar</button>\n'
         "  </form>"
     )
@@ -282,6 +294,10 @@ def _download_target(store: UploadStore, records_dir: Path, token: str) -> Path 
 
 
 def register_attachment_routes(server, store: UploadStore, records_dir: Path) -> None:
+    @server.custom_route(DONE_PATH, methods=["GET"], include_in_schema=False)
+    async def upload_done(request: Request) -> Response:  # registered before /upload/{token}
+        return _page("Arquivo recebido", f"<p>{DONE_MESSAGE}</p>")
+
     @server.custom_route("/upload/{token}", methods=["GET"], include_in_schema=False)
     async def upload_page(request: Request) -> Response:
         token = request.path_params["token"]
@@ -302,7 +318,9 @@ def register_attachment_routes(server, store: UploadStore, records_dir: Path) ->
         if code:
             return _rejected(code)
         events.event(events.ATTACHMENT_UPLOADED, "ok")
-        return _page("Arquivo recebido", "<p>Arquivo recebido. Pode voltar para o chat.</p>")
+        # 303: the browser follows with a GET, so the success page survives a reload or a back
+        # button without posting the file again. The target is relative, so same-origin.
+        return apply_auth_headers(RedirectResponse(DONE_PATH, status_code=303))
 
     @server.custom_route("/download/{token}", methods=["GET"], include_in_schema=False)
     async def download(request: Request) -> Response:

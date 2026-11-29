@@ -2,6 +2,11 @@
 
 docs/adr/018-attachments.md, section 4. Only the front matter changes, and the
 whole migration is one commit. `--dry-run` prints four counts and never a name.
+
+Files are read and written as bytes, never through text mode, so a CRLF record stays
+CRLF and a file with no final newline keeps its last line as it was. The only change
+allowed is a set of added lines (plus the removal of one empty `attachments:` line);
+anything else aborts the migration and restores the files.
 """
 
 from __future__ import annotations
@@ -80,9 +85,17 @@ def _empty_key_line(lines: list[str], end: int) -> int | None:
     return found
 
 
+def _line_ending(line: str) -> str:
+    for ending in ("\r\n", "\n", "\r"):
+        if line.endswith(ending):
+            return ending
+    return "\n"
+
+
 def with_attachments(text: str, names: list[str]) -> str:
     """Set the `attachments` list just before the closing `---`. Nothing else changes.
 
+    `text` must come from `bytes.decode`, not from text mode, so line endings survive.
     An empty `attachments:` line (`[]`, `null`) is replaced, so the key never repeats.
     """
     lines = text.splitlines(keepends=True)
@@ -91,7 +104,7 @@ def with_attachments(text: str, names: list[str]) -> str:
     if empty is not None:
         del lines[empty]
         end -= 1
-    newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+    newline = _line_ending(lines[end - 1])  # same ending as the line just before the new ones
     block = yaml.safe_dump({"attachments": names}, sort_keys=False, allow_unicode=True,
                            default_flow_style=False, width=1_000_000)
     inserted = [line + newline for line in block.splitlines()]
@@ -107,7 +120,7 @@ def plan_migration(root: Path) -> MigrationPlan:
         if len(parts) > 2 and parts[1] == ATTACHMENTS_FOLDER:
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_bytes().decode("utf-8")  # bytes: no line-ending translation
             record = parse_record(text, rel)
         except (RecordError, UnicodeDecodeError):
             continue
@@ -148,6 +161,24 @@ def _check_only_front_matter(old: str, new: str, rel: str, names: list[str]) -> 
         raise RecordError("migration_mismatch", rel, "migration would change more than attachments")
 
 
+def _check_only_added_lines(old: bytes, new: bytes, rel: str) -> None:
+    """Every old line is still there, in order, byte for byte. Lines may only be added.
+
+    The one exception is a single empty `attachments:` line, which the new block replaces.
+    """
+    old_lines = old.splitlines(keepends=True)
+    i = 0
+    removed = False
+    for line in new.splitlines(keepends=True):
+        if i < len(old_lines) and line != old_lines[i] and not removed and old_lines[i].startswith(b"attachments:"):
+            removed = True  # the empty key that the new block replaces
+            i += 1
+        if i < len(old_lines) and line == old_lines[i]:
+            i += 1  # an old line, untouched
+    if i != len(old_lines):
+        raise RecordError("migration_mismatch", rel, "migration would change more than added lines")
+
+
 def run_migration(root: Path, repo: GitRepo | None = None) -> dict[str, int]:
     """Apply the plan and make one commit. On failure, every file is restored."""
     repo = repo or GitRepo(root)
@@ -161,9 +192,11 @@ def run_migration(root: Path, repo: GitRepo | None = None) -> dict[str, int]:
                 path = root / rel
                 old = path.read_bytes()
                 names = [n for n in parse_record(text, rel).attachments]
+                new = text.encode("utf-8")
                 _check_only_front_matter(old.decode("utf-8"), text, rel, names)
+                _check_only_added_lines(old, new, rel)
                 originals[rel] = old
-                path.write_bytes(text.encode("utf-8"))
+                path.write_bytes(new)
             repo.commit(sorted(plan.changes), COMMIT_MESSAGE)
         except (GitError, OSError, ValueError):  # RecordError is a ValueError
             for rel, old in originals.items():

@@ -5,14 +5,17 @@ reference to the record. Titles, bodies, `source`, dates, file names, sizes and
 types never reach these lines.
 
 The record id itself is `<date>-<slug of title>-<random>` (ADR 017), so logging it
-would log the date and part of the title. The line carries `ref=<12 hex>` instead:
-the first 12 hex digits of the SHA-256 of the id. Anyone holding the repository can
-find the record (`sha256(id)`); the log alone reveals nothing about it.
+would log the date and part of the title. A plain hash would not help either: dates
+and titles have few variations, so it could be guessed. The line carries
+`ref=<16 hex>` instead: an HMAC-SHA256 of the id keyed with TOKEN_PEPPER, truncated
+to 16 hex digits. Without the pepper, the log reveals nothing about the record.
+Without a key (a local writer with no TOKEN_PEPPER), no reference is logged.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import sys
 from typing import TextIO
@@ -30,11 +33,21 @@ ATTACHMENT_REJECTED = "attachment.rejected"
 ATTACHMENT_DOWNLOADED = "attachment.downloaded"
 
 _MARK = "_personal_brain_events"
+REF_HEX_CHARS = 16
+_ref_key: bytes | None = None
 _SAFE_CODE = frozenset("abcdefghijklmnopqrstuvwxyz_")
 
 
-def configure_event_logging(*, stream: TextIO | None = None) -> None:
+def set_ref_key(pepper: str | None) -> None:
+    """Key for the record references in log lines (TOKEN_PEPPER)."""
+    global _ref_key
+    _ref_key = pepper.encode("utf-8") if pepper else None
+
+
+def configure_event_logging(*, stream: TextIO | None = None, ref_key: str | None = None) -> None:
     """Emit events at INFO to stderr. Call once, when --writable is on."""
+    if ref_key is not None:
+        set_ref_key(ref_key)
     logger.setLevel(logging.INFO)
     logger.propagate = False
     if stream is None:
@@ -48,15 +61,19 @@ def configure_event_logging(*, stream: TextIO | None = None) -> None:
     logger.addHandler(handler)
 
 
-def record_ref(record_id: str) -> str:
-    return hashlib.sha256(record_id.encode("utf-8")).hexdigest()[:12]
+def record_ref(record_id: str) -> str | None:
+    if _ref_key is None:
+        return None
+    mac = hmac.new(_ref_key, record_id.encode("utf-8"), hashlib.sha256)
+    return mac.hexdigest()[:REF_HEX_CHARS]
 
 
 def event(name: str, result: str = "ok", record_id: str | None = None) -> None:
     """Log one event. `result` is "ok" or an error code; a ref only for a well-formed id."""
     if not result or not set(result) <= _SAFE_CODE:
         result = "error"
-    if record_id is not None and ID_PATTERN.match(record_id):
-        logger.info("%s %s ref=%s", name, result, record_ref(record_id))
+    ref = record_ref(record_id) if record_id is not None and ID_PATTERN.match(record_id) else None
+    if ref is not None:
+        logger.info("%s %s ref=%s", name, result, ref)
     else:
         logger.info("%s %s", name, result)

@@ -150,8 +150,36 @@ def is_plain_file_name(name: str) -> bool:
     )
 
 
-def attachment_path(root: Path, domain: str, name: str) -> Path:
-    return root / domain / ATTACHMENTS_FOLDER / name
+def attachments_dir(root: Path, domain: str) -> Path | None:
+    """`<root>/<domain>/attachments`, or None if it is a symlink or resolves elsewhere."""
+    folder = root / domain / ATTACHMENTS_FOLDER
+    if folder.is_symlink():
+        return None
+    try:
+        expected = (root / domain).resolve() / ATTACHMENTS_FOLDER
+        if folder.exists() and folder.resolve() != expected:
+            return None
+    except OSError:
+        return None
+    return folder
+
+
+def attachment_path(root: Path, domain: str, name: str) -> Path | None:
+    """The original's path, or None if the name, a symlink or the resolved path is unsafe."""
+    if not is_plain_file_name(name):
+        return None
+    folder = attachments_dir(root, domain)
+    if folder is None:
+        return None
+    path = folder / name
+    if path.is_symlink():
+        return None
+    try:
+        if path.exists() and path.resolve().parent != folder.resolve():
+            return None
+    except OSError:
+        return None
+    return path
 
 
 def check_attachments(root: Path, record: Record) -> tuple[Record, list[RecordError]]:
@@ -162,7 +190,8 @@ def check_attachments(root: Path, record: Record) -> tuple[Record, list[RecordEr
     errors: list[RecordError] = []
     raw = record.attachments
     for name in raw:
-        if not is_plain_file_name(name) or not attachment_path(root, record.domain, name).is_file():
+        path = attachment_path(root, record.domain, name)
+        if path is None or not path.is_file():
             errors.append(
                 RecordError("invalid_attachment", record.source, "invalid or missing attachment", fatal=False)
             )

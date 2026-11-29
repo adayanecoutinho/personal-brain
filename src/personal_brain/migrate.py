@@ -62,10 +62,35 @@ def _linked_names(rel: str, domain: str, body: str) -> tuple[list[str], int]:
     return names, missing
 
 
+_EMPTY_KEY = re.compile(r"^attachments:\s*(\[\s*\]|null|~|Null|NULL)?\s*$")
+
+
+def _empty_key_line(lines: list[str], end: int) -> int | None:
+    """Index of an empty `attachments:` line (`[]`, `null`, `~` or nothing), else None.
+
+    Raises ValueError when the key exists in another form: never write a second key.
+    """
+    found = None
+    for i in range(1, end):
+        if lines[i].startswith("attachments:"):
+            nxt = lines[i + 1] if i + 1 < end else ""
+            if found is not None or not _EMPTY_KEY.match(lines[i].rstrip("\r\n")) or nxt[:1] in ("-", " ", "\t"):
+                raise ValueError("attachments key in an unexpected form")
+            found = i
+    return found
+
+
 def with_attachments(text: str, names: list[str]) -> str:
-    """Insert an `attachments` list just before the closing `---`. Nothing else changes."""
+    """Set the `attachments` list just before the closing `---`. Nothing else changes.
+
+    An empty `attachments:` line (`[]`, `null`) is replaced, so the key never repeats.
+    """
     lines = text.splitlines(keepends=True)
     end = next(i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---")
+    empty = _empty_key_line(lines, end)
+    if empty is not None:
+        del lines[empty]
+        end -= 1
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     block = yaml.safe_dump({"attachments": names}, sort_keys=False, allow_unicode=True,
                            default_flow_style=False, width=1_000_000)
@@ -87,16 +112,22 @@ def plan_migration(root: Path) -> MigrationPlan:
         except (RecordError, UnicodeDecodeError):
             continue
         names, missing = _linked_names(rel, record.domain, record.body)
-        existing = [n for n in names if attachment_path(root, record.domain, n).is_file()]
+        existing = [
+            n for n in names
+            if (path := attachment_path(root, record.domain, n)) is not None and path.is_file()
+        ]
         plan.missing_links += missing + len(names) - len(existing)
         plan.linked.update((record.domain, n) for n in existing)
         listed.update((record.domain, n) for n in record.attachments)
         if existing and not record.attachments:
-            plan.changes[rel] = with_attachments(text, existing)
+            try:
+                plan.changes[rel] = with_attachments(text, existing)
+            except ValueError:
+                continue  # left for a manual edit; never a duplicate key
     for folder in sorted(root.glob(f"*/{ATTACHMENTS_FOLDER}")):
         domain = folder.parent.name
         for item in folder.iterdir():
-            if item.is_file() and not item.name.startswith("."):
+            if item.is_file() and not item.is_symlink() and not item.name.startswith("."):
                 key = (domain, item.name)
                 if key not in plan.linked and key not in listed:
                     plan.unlinked += 1
@@ -134,7 +165,7 @@ def run_migration(root: Path, repo: GitRepo | None = None) -> dict[str, int]:
                 originals[rel] = old
                 path.write_bytes(text.encode("utf-8"))
             repo.commit(sorted(plan.changes), COMMIT_MESSAGE)
-        except (GitError, OSError, RecordError):
+        except (GitError, OSError, ValueError):  # RecordError is a ValueError
             for rel, old in originals.items():
                 (root / rel).write_bytes(old)
             repo.unstage(sorted(plan.changes))

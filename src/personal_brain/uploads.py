@@ -19,8 +19,13 @@ from pathlib import Path
 from .auth.security import digest, new_id, new_token
 
 LINK_TTL_SECONDS = 10 * 60
+# add_entry claims a received file within 30 minutes (a stale link is not reused).
+CLAIM_TTL_SECONDS = 30 * 60
+# An unclaimed staged file is deleted after 24 hours (hourly purge).
 STAGED_TTL_SECONDS = 24 * 60 * 60
 MAX_FILE_BYTES = 15 * 1024 * 1024
+MAX_PENDING_LINKS = 5
+MAX_STAGING_BYTES = 200 * 1024 * 1024
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS upload_links (
@@ -40,7 +45,6 @@ CREATE TABLE IF NOT EXISTS download_links (
     record_id TEXT NOT NULL,
     domain TEXT NOT NULL,
     name TEXT NOT NULL,
-    subject TEXT NOT NULL,
     expires_at INTEGER NOT NULL
 );
 """
@@ -52,6 +56,8 @@ UPLOAD_WRONG_DOMAIN = "upload_wrong_domain"
 UNSUPPORTED_TYPE = "unsupported_type"
 TOO_LARGE = "too_large"
 LINK_EXPIRED = "link_expired"
+STAGING_FULL = "staging_full"
+TOO_MANY_PENDING_UPLOADS = "too_many_pending_uploads"
 
 
 @dataclass(frozen=True)
@@ -95,11 +101,34 @@ class UploadStore:
 
     # --- upload links -----------------------------------------------------
 
-    def create_upload(self, domain: str, subject: str) -> tuple[str, str]:
-        """Return (token for the URL, upload_id for add_entry)."""
+    def pending_count(self, subject: str) -> int:
+        """Links of `subject` still open: not used yet, or received and not claimed."""
+        now = self._now()
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM upload_links WHERE subject = ? AND claimed = 0 AND ("
+                " (used = 0 AND expires_at >= ?)"
+                " OR (received_at IS NOT NULL AND received_at >= ?))",
+                (subject, now, now - CLAIM_TTL_SECONDS),
+            ).fetchone()
+        return int(row[0])
+
+    def staging_bytes(self) -> int:
+        total = 0
+        for item in self.staging.iterdir():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                pass
+        return total
+
+    def create_upload(self, domain: str, subject: str) -> tuple[str, str] | str:
+        """Return (token for the URL, upload_id for add_entry), or an error code."""
         token = new_token()
         upload_id = new_id(12)
         now = self._now()
+        if self.pending_count(subject) >= MAX_PENDING_LINKS:
+            return TOO_MANY_PENDING_UPLOADS
         with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO upload_links (token_digest, upload_id, domain, subject, created_at, expires_at)"
@@ -163,17 +192,40 @@ class UploadStore:
         if row["received_at"] is None:
             return UPLOAD_EXPIRED if row["expires_at"] < self._now() else UPLOAD_NOT_RECEIVED
         path = self._staged_path(upload_id)
-        if not path.is_file() or row["received_at"] < self._now() - STAGED_TTL_SECONDS:
+        if not path.is_file() or row["received_at"] < self._now() - CLAIM_TTL_SECONDS:
             return UPLOAD_EXPIRED
         return StagedUpload(upload_id=upload_id, path=path, media_type=row["media_type"])
 
-    def mark_claimed(self, upload_ids: list[str]) -> None:
+    def set_claimed(self, upload_ids: list[str], claimed: bool = True) -> None:
+        """Mark uploads as used by a record. Done before the commit, undone on rollback."""
         with self._lock, closing(self._connect()) as conn:
             for upload_id in upload_ids:
-                conn.execute("UPDATE upload_links SET claimed = 1 WHERE upload_id = ?", (upload_id,))
+                conn.execute(
+                    "UPDATE upload_links SET claimed = ? WHERE upload_id = ?", (int(claimed), upload_id)
+                )
             conn.commit()
+
+    def drop_staged(self, upload_ids: list[str]) -> None:
         for upload_id in upload_ids:
             self._staged_path(upload_id).unlink(missing_ok=True)
+
+    def mark_claimed(self, upload_ids: list[str]) -> None:
+        self.set_claimed(upload_ids)
+        self.drop_staged(upload_ids)
+
+    def revoke_all(self) -> None:
+        """Panic button (`auth revoke-all`): every open upload and download link stops working.
+
+        Staged files that no record claimed are deleted, so they cannot be claimed either.
+        """
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute("SELECT upload_id FROM upload_links WHERE claimed = 0").fetchall()
+            conn.execute("UPDATE upload_links SET used = 1, claimed = 1, expires_at = 0 WHERE claimed = 0")
+            conn.execute("DELETE FROM download_links")
+            conn.commit()
+        self.drop_staged([row["upload_id"] for row in rows])
+        for leftover in self.staging.glob(".incoming-*"):
+            leftover.unlink(missing_ok=True)
 
     def purge(self) -> int:
         """Delete staged files no add_entry claimed within 24 hours, and stale links."""
@@ -207,13 +259,13 @@ class UploadStore:
 
     # --- download links ---------------------------------------------------
 
-    def create_download(self, record_id: str, domain: str, name: str, subject: str) -> str:
+    def create_download(self, record_id: str, domain: str, name: str) -> str:
         token = new_token()
         with self._lock, closing(self._connect()) as conn:
             conn.execute(
-                "INSERT INTO download_links (token_digest, record_id, domain, name, subject, expires_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (digest(self.pepper, token), record_id, domain, name, subject, self._now() + LINK_TTL_SECONDS),
+                "INSERT INTO download_links (token_digest, record_id, domain, name, expires_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (digest(self.pepper, token), record_id, domain, name, self._now() + LINK_TTL_SECONDS),
             )
             conn.commit()
         return token
@@ -228,3 +280,54 @@ class UploadStore:
         if row is None or row["expires_at"] < self._now():
             return None
         return row["domain"], row["name"]
+
+
+PURGE_INTERVAL_SECONDS = 60 * 60
+PURGE_POLL_SECONDS = 60
+
+
+class PurgeScheduler:
+    """Runs `UploadStore.purge()` once an hour, from a background thread in the process.
+
+    `tick()` holds the logic and takes an injectable clock, so tests can move time.
+    """
+
+    def __init__(
+        self,
+        store: UploadStore,
+        *,
+        interval: float = PURGE_INTERVAL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.store = store
+        self.interval = interval
+        self.clock = clock
+        self._last: float | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def tick(self) -> bool:
+        """Purge if an interval has passed since the last purge. Returns True when it ran."""
+        now = self.clock()
+        if self._last is not None and now - self._last < self.interval:
+            return False
+        self._last = now
+        try:
+            self.store.purge()
+        except Exception:  # noqa: BLE001, S110 - a failed purge must not stop the loop or log a path
+            pass
+        return True
+
+    def start(self, poll_seconds: float = PURGE_POLL_SECONDS) -> None:
+        def loop() -> None:
+            self.tick()
+            while not self._stop.wait(poll_seconds):
+                self.tick()
+
+        self._thread = threading.Thread(target=loop, name="personal-brain-purge", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)

@@ -33,6 +33,7 @@ from .records import (
     ID_PATTERN,
     Record,
     RecordError,
+    attachments_dir,
     check_attachments,
     parse_record,
     validate_records,
@@ -67,6 +68,12 @@ _STATUS_LINE = re.compile(r"""^review_status:\s*(['"]?)(pending|confirmed)\1\s*$
 INSUFFICIENT_SCOPE = "insufficient_scope"
 NOT_FOUND = "not_found"
 COMMIT_FAILED = "commit_failed"
+INTERNAL_ERROR = "internal_error"
+REPO_LOCKED = "repo_locked"
+
+
+def _git_code(exc: GitError) -> str:
+    return REPO_LOCKED if getattr(exc, "code", "") == REPO_LOCKED else COMMIT_FAILED
 
 
 class WriteError(ValueError):
@@ -223,9 +230,13 @@ class Writer:
         except WriteError as exc:
             events.event(events.ENTRY_REJECTED, exc.code)
             return {"error": exc.code}
-        except GitError:
-            events.event(events.ENTRY_REJECTED, COMMIT_FAILED)
-            return {"error": COMMIT_FAILED}
+        except GitError as exc:
+            code = _git_code(exc)
+            events.event(events.ENTRY_REJECTED, code)
+            return {"error": code}
+        except Exception:  # noqa: BLE001 - an OSError or sqlite3.Error message can name a path
+            events.event(events.ENTRY_REJECTED, INTERNAL_ERROR)
+            return {"error": INTERNAL_ERROR}
         events.event(events.ENTRY_ADDED, "ok", result["id"])
         return result
 
@@ -278,9 +289,18 @@ class Writer:
         text = render_record(meta, body)
         self._check_like_reader(text, rel, record_id, entry, body)
 
+        if names and attachments_dir(self.root, entry.domain) is None:
+            raise WriteError("invalid_attachment")  # the attachments folder is a symlink
         created: list[Path] = []
         rel_paths = [f"{entry.domain}/{ATTACHMENTS_FOLDER}/{name}" for name in names] + [rel]
+        upload_ids = [item.upload_id for item in staged]
+        claimed = False
         try:
+            if upload_ids:
+                # Claimed inside the lock, before the commit: whatever happens after the
+                # commit, the same upload can never produce a second record.
+                self.uploads.set_claimed(upload_ids)
+                claimed = True
             for item, rel_attachment in zip(staged, rel_paths, strict=False):
                 target = self.root / rel_attachment
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -298,27 +318,35 @@ class Writer:
             if check_attachments(self.root, parsed)[1]:
                 raise WriteError("invalid_attachment")
             self.repo.commit(rel_paths, f"add {record_id}")
-        except (WriteError, GitError, OSError, RecordError) as exc:
-            self.repo.unstage(rel_paths)
-            for path in created:
-                path.unlink(missing_ok=True)
-                try:
-                    path.parent.rmdir()  # only if this write left it empty
-                except OSError:
-                    pass
-            if isinstance(exc, WriteError):
+        except BaseException as exc:
+            self._undo_add(rel_paths, created, upload_ids if claimed else [])
+            if isinstance(exc, WriteError | GitError):
                 raise
-            raise WriteError(COMMIT_FAILED) from exc
+            if isinstance(exc, OSError | RecordError):
+                raise WriteError(COMMIT_FAILED) from exc
+            raise
 
-        if staged and self.uploads is not None:
-            self.uploads.mark_claimed([item.upload_id for item in staged])
-        self.refresher.rebuild()
+        # The commit is in the history: nothing below may turn it into an error.
+        if upload_ids:
+            _best_effort(lambda: self.uploads.drop_staged(upload_ids))
+        _best_effort(self.refresher.rebuild)
         return {
             "id": record_id,
             "review_status": "pending",
             "source": rel,
             "attachments": names,
         }
+
+    def _undo_add(self, rel_paths: list[str], created: list[Path], upload_ids: list[str]) -> None:
+        _best_effort(lambda: self.repo.unstage(rel_paths))
+        for path in created:
+            _best_effort(lambda path=path: path.unlink(missing_ok=True))
+            try:
+                path.parent.rmdir()  # only if this write left it empty
+            except OSError:
+                pass
+        if upload_ids and self.uploads is not None:
+            _best_effort(lambda: self.uploads.set_claimed(upload_ids, claimed=False))
 
     @staticmethod
     def _check_like_reader(text: str, rel: str, record_id: str, entry: EntryInput, body: str) -> None:
@@ -354,9 +382,13 @@ class Writer:
         except WriteError as exc:
             events.event(events.ENTRY_REJECTED, exc.code, record_id if isinstance(record_id, str) else None)
             return {"error": exc.code}
-        except GitError:
-            events.event(events.ENTRY_REJECTED, COMMIT_FAILED, record_id)
-            return {"error": COMMIT_FAILED}
+        except GitError as exc:
+            code = _git_code(exc)
+            events.event(events.ENTRY_REJECTED, code, record_id)
+            return {"error": code}
+        except Exception:  # noqa: BLE001 - an OSError or sqlite3.Error message can name a path
+            events.event(events.ENTRY_REJECTED, INTERNAL_ERROR)
+            return {"error": INTERNAL_ERROR}
         events.event(events.ENTRY_CONFIRMED, "ok" if result["changed"] else "noop", record_id)
         return result
 
@@ -395,9 +427,18 @@ class Writer:
             tmp.unlink(missing_ok=True)
             path.write_bytes(original)
             self.repo.unstage([record.source])
+            if isinstance(exc, GitError):
+                raise
             raise WriteError(COMMIT_FAILED) from exc
-        self.refresher.rebuild()
+        _best_effort(self.refresher.rebuild)
         return {"id": record_id, "review_status": "confirmed", "changed": True}
+
+
+def _best_effort(action: Callable[[], object]) -> None:
+    try:
+        action()
+    except Exception:  # noqa: BLE001, S110 - after a commit, a clean-up failure is not an error
+        pass
 
 
 def confirmed_text(text: str, confirmed_at: str) -> str:

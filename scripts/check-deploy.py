@@ -6,8 +6,9 @@ Stages:
   public        Default. brain-public needs proxy labels and --auth; brain-private
                 must not have proxy labels.
 
-In both stages, brain-private must not run with --writable and must mount the
-records read-only (docs/adr/017-writes-from-chat.md: only brain-public writes).
+In both stages, brain-private must not run with --writable, and every mount except
+its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md: only
+brain-public writes).
 """
 
 from __future__ import annotations
@@ -60,16 +61,27 @@ def _has_proxy_labels(service: dict) -> bool:
     return any(hint in text for hint in PROXY_HINTS)
 
 
-def _records_mount_is_read_only(service: dict) -> bool:
+# The only path brain-private may write: its own index, which is derived data.
+PRIVATE_WRITABLE_TARGETS = ("/data/index",)
+
+
+def _writable_mounts(service: dict) -> list[str]:
+    """Targets mounted read-write, other than the private index."""
+    found: list[str] = []
     for volume in service.get("volumes") or []:
         if isinstance(volume, dict):
-            if volume.get("target") == "/data/records":
-                return bool(volume.get("read_only"))
-            continue
-        parts = str(volume).split(":")
-        if len(parts) >= 2 and parts[1] == "/data/records":
-            return len(parts) >= 3 and "ro" in parts[2].split(",")
-    return True  # no records mount at all: nothing to write to
+            target = str(volume.get("target") or "")
+            read_only = bool(volume.get("read_only"))
+        else:
+            parts = str(volume).split(":")
+            if len(parts) == 1:
+                target, read_only = parts[0], False  # anonymous volume
+            else:
+                target = parts[1]
+                read_only = len(parts) >= 3 and "ro" in parts[2].split(",")
+        if not read_only and target not in PRIVATE_WRITABLE_TARGETS:
+            found.append(target)
+    return found
 
 
 def check_private_stays_read_only(compose: dict) -> list[str]:
@@ -77,8 +89,8 @@ def check_private_stays_read_only(compose: dict) -> list[str]:
     errors: list[str] = []
     if "--writable" in _command(service):
         errors.append(f"{PRIVATE_SERVICE} must not run with --writable")
-    if not _records_mount_is_read_only(service):
-        errors.append(f"{PRIVATE_SERVICE} must mount /data/records read-only (:ro)")
+    for target in _writable_mounts(service):
+        errors.append(f"{PRIVATE_SERVICE} must mount {target} read-only (:ro)")
     return errors
 
 

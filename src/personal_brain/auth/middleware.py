@@ -11,6 +11,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .security import digest
 
 LIMITED_PATHS = ("/authorize", "/token", "/oauth/github/callback")
+# Routes whose credential is a token in the URL (ADR 018): limited per prefix.
+LIMITED_PREFIXES = ("/upload/", "/download/")
 WINDOW_SECONDS = 60
 MAX_REQUESTS = 60
 
@@ -89,7 +91,7 @@ def _quote(value: bytes) -> bytes:
 
 
 class RateLimitMiddleware:
-    """Simple in-process limit on /authorize, /token and the GitHub callback."""
+    """Simple in-process limit on /authorize, /token, the GitHub callback, /upload/ and /download/."""
 
     def __init__(
         self,
@@ -108,11 +110,14 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
-        if path not in LIMITED_PATHS:
+        bucket_name = path if path in LIMITED_PATHS else next(
+            (prefix for prefix in LIMITED_PREFIXES if path.startswith(prefix)), None
+        )
+        if bucket_name is None:
             await self.app(scope, receive, send)
             return
         client = (scope.get("client") or ("unknown", 0))[0]
-        key = (client, path)
+        key = (client, bucket_name)
         now = time.monotonic()
         bucket = self._hits[key]
         cutoff = now - self.window_seconds

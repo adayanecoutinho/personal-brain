@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import re
 import threading
@@ -407,7 +408,7 @@ def test_refresh_through_the_tools(tmp_path):
 
 def test_write_logs_carry_only_event_result_and_id(tmp_path):
     stream = io.StringIO()
-    events.configure_event_logging(stream=stream)
+    events.configure_event_logging(stream=stream, ref_key="fictional-pepper-for-refs")
     try:
         writer, _root, _repo, _db = make_writer(tmp_path)
         canaries = {
@@ -430,12 +431,15 @@ def test_write_logs_carry_only_event_result_and_id(tmp_path):
         for handler in list(events.logger.handlers):
             if getattr(handler, "stream", None) is stream:
                 events.logger.removeHandler(handler)
+        ref = events.record_ref(added["id"])
+        events.set_ref_key(None)
     output = stream.getvalue()
     for value in canaries.values():
         assert value not in output
     assert "CANARY" not in output
     lines = output.strip().splitlines()
-    ref = events.record_ref(added["id"])
+    assert re.fullmatch(r"[0-9a-f]{16}", ref)
+    assert ref != hashlib.sha256(added["id"].encode()).hexdigest()[:16]  # keyed, not guessable
     assert added["id"] not in output  # the id carries the date and a slug of the title
     assert lines == [
         lines[0][:20] + f" entry.added ok ref={ref}",

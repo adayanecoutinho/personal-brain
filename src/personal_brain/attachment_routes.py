@@ -1,22 +1,22 @@
 """Upload page and download route for originals (docs/adr/018-attachments.md).
 
 Both routes live outside bearer auth: the one-time token in the URL is the
-credential. The upload page uses the headers and CSP of the consent page.
-The request size limit applies to the upload route only, while reading.
+credential. They are rate-limited by prefix (auth/middleware.py). The upload page
+uses the headers and CSP of the consent page. The request size limit applies to
+the upload route only, while reading. The multipart body is parsed as it streams
+and the file goes straight to the uploads volume, never to /tmp. Database and disk
+work runs outside the event loop.
 """
 
 from __future__ import annotations
 
 import html
 from pathlib import Path
-from typing import BinaryIO
 
+from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import UploadFile
-from starlette.exceptions import HTTPException
-from starlette.formparsers import MultiPartException
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, Response
 
 from . import events
 from .auth.pages import html_auth_response
@@ -27,10 +27,12 @@ from .filetypes import (
     detect_file_type,
     detect_type,
 )
-from .records import attachment_path, is_plain_file_name
+from .records import attachment_path
 from .uploads import (
     LINK_EXPIRED,
     MAX_FILE_BYTES,
+    MAX_STAGING_BYTES,
+    STAGING_FULL,
     TOO_LARGE,
     UNSUPPORTED_TYPE,
     UPLOAD_EXPIRED,
@@ -41,13 +43,13 @@ from .uploads import (
 # Room for the multipart boundaries and part headers around the file.
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES
-COPY_CHUNK = 64 * 1024
 
 _STATUS = {
     UPLOAD_EXPIRED: 410,
     UPLOAD_NOT_RECEIVED: 400,
     UNSUPPORTED_TYPE: 415,
     TOO_LARGE: 413,
+    STAGING_FULL: 507,
 }
 
 _MESSAGES = {
@@ -55,6 +57,15 @@ _MESSAGES = {
     UPLOAD_NOT_RECEIVED: "Nenhum arquivo foi recebido. Peça um novo link no chat.",
     UNSUPPORTED_TYPE: "Tipo de arquivo não aceito. Envie PDF, JPEG, PNG ou HEIC.",
     TOO_LARGE: "Arquivo grande demais. O limite é 15 MB.",
+    STAGING_FULL: "O servidor está sem espaço para novos envios agora. Tente mais tarde.",
+}
+
+DOWNLOAD_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
 }
 
 _PAGE = """<!DOCTYPE html>
@@ -117,74 +128,174 @@ def limited_receive(receive, limit: int):
     return wrapped
 
 
-def _copy_to_staging(source: BinaryIO, incoming: Path) -> str | None:
-    """Copy a received file into staging. Returns an error code, or None."""
-    source.seek(0)
-    head = source.read(HEAD_BYTES)
-    if detect_type(head) is None:
-        return UNSUPPORTED_TYPE
-    size = len(head)
-    try:
-        with open(incoming, "xb") as out:
-            out.write(head)
-            while chunk := source.read(COPY_CHUNK):
-                size += len(chunk)
-                if size > MAX_FILE_BYTES:
-                    raise RequestTooLarge
-                out.write(chunk)
-    except RequestTooLarge:
-        incoming.unlink(missing_ok=True)
-        return TOO_LARGE
-    except OSError:
-        incoming.unlink(missing_ok=True)
+class StreamingUpload:
+    """Writes the single `file` part of a multipart body into `incoming`, as it arrives.
+
+    Only one file part is accepted. Errors are kept as codes; `feed` never raises
+    for bad input, and the caller decides what to answer.
+    """
+
+    def __init__(self, boundary: bytes, incoming: Path, budget: int) -> None:
+        self.incoming = incoming
+        self.budget = budget  # bytes the staging folder can still take
+        self.size = 0
+        self.head = b""
+        self.error: str | None = None
+        self.files = 0
+        self._out = None
+        self._is_file = False
+        self._header_field = b""
+        self._header_value = b""
+        self._disposition = b""
+        self.parser = MultipartParser(
+            boundary,
+            {
+                "on_part_begin": self._part_begin,
+                "on_header_field": self._header_field_cb,
+                "on_header_value": self._header_value_cb,
+                "on_header_end": self._header_end,
+                "on_headers_finished": self._headers_finished,
+                "on_part_data": self._part_data,
+                "on_part_end": self._part_end,
+            },
+        )
+
+    def _part_begin(self) -> None:
+        self._disposition = b""
+        self._is_file = False
+
+    def _header_field_cb(self, data: bytes, start: int, end: int) -> None:
+        self._header_field += data[start:end]
+
+    def _header_value_cb(self, data: bytes, start: int, end: int) -> None:
+        self._header_value += data[start:end]
+
+    def _header_end(self) -> None:
+        if self._header_field.lower() == b"content-disposition":
+            self._disposition = self._header_value
+        self._header_field = b""
+        self._header_value = b""
+
+    def _headers_finished(self) -> None:
+        _, options = parse_options_header(self._disposition)
+        if options.get(b"name") == b"file" and b"filename" in options:
+            self.files += 1
+            if self.files > 1:
+                self.error = self.error or UPLOAD_NOT_RECEIVED
+                return
+            self._is_file = True
+            self._out = open(self.incoming, "xb")  # noqa: SIM115 - closed in _part_end/close
+
+    def _part_data(self, data: bytes, start: int, end: int) -> None:
+        if not self._is_file or self.error or self._out is None:
+            return
+        chunk = data[start:end]
+        if len(self.head) < HEAD_BYTES:
+            self.head += chunk[: HEAD_BYTES - len(self.head)]
+        self.size += len(chunk)
+        if self.size > MAX_FILE_BYTES:
+            self.error = TOO_LARGE
+            return
+        if self.size > self.budget:
+            self.error = STAGING_FULL
+            return
+        self._out.write(chunk)
+
+    def _part_end(self) -> None:
+        self._is_file = False
+        if self._out is not None:
+            self._out.close()
+            self._out = None
+
+    def feed(self, chunk: bytes) -> None:
+        if self.error:
+            return
+        try:
+            self.parser.write(chunk)
+        except Exception:  # noqa: BLE001 - malformed multipart from the network
+            self.error = UPLOAD_NOT_RECEIVED
+
+    def close(self) -> None:
+        if self._out is not None:
+            self._out.close()
+            self._out = None
+
+    def discard(self) -> None:
+        self.close()
+        self.incoming.unlink(missing_ok=True)
+
+
+def _boundary(request: Request) -> bytes | None:
+    content_type, options = parse_options_header(request.headers.get("content-type", ""))
+    if content_type != b"multipart/form-data":
+        return None
+    return options.get(b"boundary") or None
+
+
+async def _receive_upload(request: Request, store: UploadStore, upload_id: str) -> str | None:
+    """Stream the body into staging. Returns an error code, or None when staged."""
+    boundary = _boundary(request)
+    if boundary is None:
         return UPLOAD_NOT_RECEIVED
-    return None
+    used = await run_in_threadpool(store.staging_bytes)
+    budget = MAX_STAGING_BYTES - used
+    if budget <= 0:
+        return STAGING_FULL
+    upload = StreamingUpload(boundary, store.incoming_path(upload_id), budget)
+    read = 0
+    try:
+        async for chunk in request.stream():
+            read += len(chunk)
+            if read > MAX_REQUEST_BYTES:
+                upload.error = upload.error or TOO_LARGE
+            if upload.error:
+                break  # stop reading at once; nothing more is accepted
+            await run_in_threadpool(upload.feed, chunk)
+    except Exception:  # noqa: BLE001 - client went away mid-upload
+        upload.error = upload.error or UPLOAD_NOT_RECEIVED
+    await run_in_threadpool(upload.close)
+    if upload.error is None and upload.files != 1:
+        upload.error = UPLOAD_NOT_RECEIVED
+    if upload.error is None:
+        media_type = detect_type(upload.head)
+        if media_type is None:
+            upload.error = UNSUPPORTED_TYPE
+        else:
+            await run_in_threadpool(store.stage, upload_id, media_type)
+            return None
+    await run_in_threadpool(upload.discard)
+    return upload.error
 
 
-async def _save_upload(store: UploadStore, upload_id: str, upload: UploadFile) -> str | None:
-    """Stage the uploaded file. The type comes from its first bytes only."""
-    incoming = store.incoming_path(upload_id)
-    code = await run_in_threadpool(_copy_to_staging, upload.file, incoming)
-    if code:
-        return code
-    with incoming.open("rb") as handle:
-        media_type = detect_type(handle.read(HEAD_BYTES))
-    store.stage(upload_id, media_type)
-    return None
+def _download_target(store: UploadStore, records_dir: Path, token: str) -> Path | None:
+    found = store.download(token)
+    if found is None:
+        return None
+    domain, name = found
+    path = attachment_path(records_dir, domain, name)  # refuses symlinks and escapes
+    if path is None or not path.is_file():
+        return None
+    return path
 
 
 def register_attachment_routes(server, store: UploadStore, records_dir: Path) -> None:
     @server.custom_route("/upload/{token}", methods=["GET"], include_in_schema=False)
     async def upload_page(request: Request) -> Response:
         token = request.path_params["token"]
-        code = store.upload_link_error(token)
+        code = await run_in_threadpool(store.upload_link_error, token)
         if code:
             return _rejected(code)
         return _page("Enviar original", upload_form(f"/upload/{token}"))
 
     @server.custom_route("/upload/{token}", methods=["POST"], include_in_schema=False)
     async def upload_post(request: Request) -> Response:
-        store.purge()
-        upload_id = store.claim_link(request.path_params["token"])  # works once
+        upload_id = await run_in_threadpool(store.claim_link, request.path_params["token"])  # once
         if upload_id is None:
             return _rejected(UPLOAD_EXPIRED)
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
             return _rejected(TOO_LARGE)
-        limited = Request(request.scope, receive=limited_receive(request.receive, MAX_REQUEST_BYTES))
-        try:
-            form = await limited.form(max_files=1, max_fields=1)
-        except RequestTooLarge:
-            return _rejected(TOO_LARGE)
-        except (MultiPartException, HTTPException, ValueError):  # malformed multipart
-            return _rejected(UPLOAD_NOT_RECEIVED)
-        try:
-            upload = form.get("file")
-            if not isinstance(upload, UploadFile):
-                return _rejected(UPLOAD_NOT_RECEIVED)
-            code = await _save_upload(store, upload_id, upload)
-        finally:
-            await form.close()
+        code = await _receive_upload(request, store, upload_id)
         if code:
             return _rejected(code)
         events.event(events.ATTACHMENT_UPLOADED, "ok")
@@ -192,13 +303,8 @@ def register_attachment_routes(server, store: UploadStore, records_dir: Path) ->
 
     @server.custom_route("/download/{token}", methods=["GET"], include_in_schema=False)
     async def download(request: Request) -> Response:
-        found = store.download(request.path_params["token"])
-        path = None
-        if found is not None:
-            domain, name = found
-            if is_plain_file_name(name):
-                path = attachment_path(records_dir, domain, name)
-        if path is None or not path.is_file():
+        path = await run_in_threadpool(_download_target, store, records_dir, request.path_params["token"])
+        if path is None:
             events.event(events.ATTACHMENT_REJECTED, LINK_EXPIRED)
             return Response(
                 "not found",
@@ -206,17 +312,14 @@ def register_attachment_routes(server, store: UploadStore, records_dir: Path) ->
                 media_type="text/plain",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
-        media_type = detect_file_type(path) or UNKNOWN_TYPE
+        media_type = await run_in_threadpool(detect_file_type, path) or UNKNOWN_TYPE
         extension = EXTENSIONS.get(media_type, "bin")
         events.event(events.ATTACHMENT_DOWNLOADED, "ok")
-        return Response(
-            path.read_bytes(),
+        return FileResponse(
+            path,
             media_type=media_type,
             headers={
                 "Content-Disposition": f'inline; filename="original.{extension}"',
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "sandbox",
-                "Referrer-Policy": "no-referrer",
+                **DOWNLOAD_HEADERS,
             },
         )

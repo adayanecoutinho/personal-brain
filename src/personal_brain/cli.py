@@ -13,6 +13,8 @@ from .index import build_index
 from .records import validate_records
 from .search import search
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
 
 def _report(records: Path, show_paths: bool) -> int:
     """Print a validation summary. Returns the number of invalid records.
@@ -147,6 +149,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.writable and args.auth and args.uploads is None:
             print("error: --writable with --auth requires --uploads", file=sys.stderr)
             return 1
+        if (
+            args.writable
+            and args.transport == "http"
+            and not args.auth
+            and args.host not in LOOPBACK_HOSTS
+        ):
+            print(
+                "error: --writable over HTTP without --auth only listens on 127.0.0.1 or localhost",
+                file=sys.stderr,
+            )
+            return 1
         if args.records is not None and _build(args.records, args.db) != 0:
             # Keep serving the last good index rather than going down (ADR 012).
             if not args.db.exists():
@@ -277,11 +290,13 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher
     config = load_auth_config(public_url=args.public_url, auth_db=args.auth_db)
     uploads = None
     if writer is not None:
-        from .uploads import UploadStore
+        from .events import set_ref_key
+        from .uploads import PurgeScheduler, UploadStore
 
+        set_ref_key(config.token_pepper)  # log refs are an HMAC of the id (ADR 017, pedido 032)
         uploads = UploadStore(args.uploads, config.token_pepper)
-        uploads.purge()
         writer.uploads = uploads
+        PurgeScheduler(uploads).start()  # hourly clean-up of unclaimed originals
     server, _provider = build_authenticated_server(
         args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads
     )

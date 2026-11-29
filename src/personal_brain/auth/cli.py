@@ -10,6 +10,8 @@ from .scopes import ALL_SCOPES, READ_SCOPES, write_scope_without_read
 from .security import digest, new_token
 from .store import AuthStore
 
+DEFAULT_UPLOADS = Path("/data/uploads")
+
 
 def add_auth_parser(sub: argparse._SubParsersAction) -> None:
     auth = sub.add_parser("auth", help="manage the authorization server (public mode)")
@@ -31,8 +33,15 @@ def add_auth_parser(sub: argparse._SubParsersAction) -> None:
     set_scopes.add_argument("--client-id", required=True)
     set_scopes.add_argument("--max-scopes", required=True, help="comma-separated scopes")
 
-    revoke = auth_sub.add_parser("revoke-all", help="sign out every client (panic button)")
+    revoke = auth_sub.add_parser(
+        "revoke-all", help="sign out every client and invalidate every upload and download link"
+    )
     revoke.add_argument("--auth-db", type=Path, required=True)
+    revoke.add_argument(
+        "--uploads",
+        type=Path,
+        help=f"uploads folder (default: {DEFAULT_UPLOADS} when it holds uploads.db)",
+    )
 
 
 def _parse_scopes(raw: str) -> tuple[list[str], str | None]:
@@ -90,6 +99,14 @@ def run_auth_command(args: argparse.Namespace, environ: dict[str, str] | None = 
     if args.auth_command == "revoke-all":
         store.revoke_all_tokens()
         print("revoked all tokens, codes and pending logins", file=sys.stderr)
+        uploads_dir = args.uploads
+        if uploads_dir is None and (DEFAULT_UPLOADS / "uploads.db").is_file():
+            uploads_dir = DEFAULT_UPLOADS
+        if uploads_dir is not None:
+            from personal_brain.uploads import UploadStore
+
+            UploadStore(uploads_dir, pepper).revoke_all()
+            print("revoked all upload and download links", file=sys.stderr)
         return 0
 
     return 1

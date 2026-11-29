@@ -47,6 +47,8 @@ def _attachments_json(records_dir: Path, record: Record) -> str:
     items = []
     for name in record.attachments:
         path = attachment_path(records_dir, record.domain, name)
+        if path is None or not path.is_file():
+            continue
         try:
             size = path.stat().st_size
             media_type = detect_file_type(path) or UNKNOWN_TYPE

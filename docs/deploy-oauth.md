@@ -88,7 +88,9 @@ Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
 mounts the data repository read-write at `/data/records`, and gets the
 `/data/uploads` volume. `brain-private` keeps the repository `:ro`, without
 `--writable` and without `/data/uploads`. `scripts/check-deploy.py` fails if
-`brain-private` runs with `--writable` or mounts the records read-write.
+`brain-private` runs with `--writable` or mounts anything read-write other than
+its index (`/data/index`). Without `--auth`, `--writable` over HTTP only starts
+on `127.0.0.1` or `localhost`.
 
 ### One-time ownership change of the data repository
 
@@ -134,6 +136,26 @@ Then reconnect the connector in Claude. The consent page lists the write
 scopes unchecked; check only the ones you want. `--domains` still caps
 everything.
 
+`set-scopes` only changes what the client may ask for next time. Tokens already
+issued keep their scopes. **After removing a write scope, run
+`personal-brain auth revoke-all`** so that no live token can still write.
+
+### Upload and download links
+
+- An upload link works for 10 minutes and for one file. `add_entry` must claim
+  the received file within 30 minutes; an unclaimed file is deleted by an
+  hourly clean-up after 24 hours.
+- At most 5 upload links can be open per user, and uploads are refused with
+  `staging_full` once `/data/uploads` holds 200 MB.
+- `/upload/` and `/download/` are rate-limited like `/authorize`, per prefix.
+- `personal-brain auth revoke-all --auth-db /data/auth/auth.db --uploads /data/uploads`
+  also invalidates every open upload and download link and deletes unclaimed
+  staged files (`--uploads` defaults to `/data/uploads` when it holds
+  `uploads.db`).
+- **The reverse proxy must not write access logs for `/upload/` or
+  `/download/`.** The token is in the URL path; an access log would keep a
+  working link for its lifetime.
+
 ### Migrating existing originals
 
 `personal-brain migrate-attachments --records /data/records --dry-run` prints
@@ -152,7 +174,8 @@ out without deleting the pre-registered client.
 ## 7. Rate limit
 
 The public process applies a simple in-process limit of 60 requests per minute,
-per client address, on `/authorize`, `/token` and `/oauth/github/callback`.
+per client address, on `/authorize`, `/token` and `/oauth/github/callback`, and
+on every path under `/upload/` and `/download/` (one bucket per prefix).
 A request over the limit receives `429` with `Retry-After: 60`. This is not a
 substitute for limits at the reverse proxy.
 

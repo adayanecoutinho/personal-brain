@@ -198,9 +198,9 @@ def test_upload_needs_the_write_scope(tmp_path):
 def test_an_upload_from_another_subject_is_not_claimable(tmp_path):
     uploads = _store(tmp_path)
     token, upload_id = uploads.create_upload("health", "someone-else")
-    uploads.claim_link(token)
-    uploads.incoming_path(upload_id).write_bytes(PDF)
-    uploads.stage(upload_id, "application/pdf")
+    attempt = uploads.begin_upload(token)
+    uploads.incoming_path(attempt).write_bytes(PDF)
+    uploads.stage(attempt, "application/pdf")
     assert uploads.staged(upload_id, "health", SUBJECT) == "upload_not_received"
 
 
@@ -272,9 +272,9 @@ def test_an_unclaimed_staged_file_is_deleted_after_30_minutes(tmp_path):
     clock = Clock()
     uploads = _store(tmp_path, clock)
     token, upload_id = uploads.create_upload("health", SUBJECT)
-    uploads.claim_link(token)
-    uploads.incoming_path(upload_id).write_bytes(PDF)
-    uploads.stage(upload_id, "application/pdf")
+    attempt = uploads.begin_upload(token)
+    uploads.incoming_path(attempt).write_bytes(PDF)
+    uploads.stage(attempt, "application/pdf")
     staged = tmp_path / "uploads" / "staging" / upload_id
     clock.now += CLAIM_TTL_SECONDS - 60
     uploads.purge()

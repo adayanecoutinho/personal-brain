@@ -14,6 +14,7 @@ import asyncio
 import html
 from pathlib import Path
 
+import anyio
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -40,6 +41,7 @@ from .uploads import (
     UPLOAD_IN_PROGRESS,
     UPLOAD_NOT_RECEIVED,
     UPLOAD_USED,
+    Attempt,
     UploadStore,
 )
 
@@ -253,7 +255,7 @@ def _boundary(request: Request) -> bytes | None:
 
 
 async def _receive_upload(
-    request: Request, store: UploadStore, upload_id: str
+    request: Request, store: UploadStore, attempt: Attempt
 ) -> tuple[str | None, str | None]:
     """Stream the body into staging. Returns (error code, reason), or (None, None) when staged.
 
@@ -266,7 +268,7 @@ async def _receive_upload(
     budget = MAX_STAGING_BYTES - used
     if budget <= 0:
         return STAGING_FULL, None
-    upload = StreamingUpload(boundary, store.incoming_path(upload_id), budget)
+    upload = StreamingUpload(boundary, store.incoming_path(attempt), budget)
     read = 0
     staged = False
     try:
@@ -293,9 +295,12 @@ async def _receive_upload(
             media_type = detect_type(upload.head)
             if media_type is None:
                 upload.fail(UNSUPPORTED_TYPE)
-            else:
-                await run_in_threadpool(store.stage, upload_id, media_type)
+            elif await run_in_threadpool(store.stage, attempt, media_type):
                 staged = True
+            else:
+                # Another attempt took the link while this one was slow. Its file is not
+                # promoted, and `finally` deletes only this attempt's own partial file.
+                upload.fail(UPLOAD_IN_PROGRESS)
         return upload.error, upload.reason
     finally:
         if not staged:
@@ -331,18 +336,20 @@ def register_attachment_routes(server, store: UploadStore, records_dir: Path) ->
 
     @server.custom_route("/upload/{token}", methods=["POST"], include_in_schema=False)
     async def upload_post(request: Request) -> Response:
-        upload_id, refused = await run_in_threadpool(store.begin_upload, request.path_params["token"])
-        if upload_id is None:
-            return _rejected(refused or UPLOAD_EXPIRED)
+        attempt = await run_in_threadpool(store.begin_upload, request.path_params["token"])
+        if isinstance(attempt, str):
+            return _rejected(attempt)
         try:
             declared = request.headers.get("content-length")
             if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
                 return _rejected(TOO_LARGE)
-            code, reason = await _receive_upload(request, store, upload_id)
+            code, reason = await _receive_upload(request, store, attempt)
         finally:
-            # Any failure, cancellation included, frees the link for another try. After a
-            # staged file `release_link` does nothing: the link is used.
-            store.release_link(upload_id)
+            # Any failure, cancellation included, frees the link for another try, but only
+            # if this attempt still holds it. After a staged file it does nothing: the link
+            # is used. Shielded, so a cancelled request still gets to run it.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(store.release_link, attempt)
         if code:
             return _rejected(code, reason)
         events.event(events.ATTACHMENT_UPLOADED, "ok")

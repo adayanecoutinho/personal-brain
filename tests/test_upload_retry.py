@@ -25,6 +25,7 @@ from personal_brain.uploads import (
     RECEIVING_STALE_SECONDS,
     UPLOAD_EXPIRED,
     UPLOAD_IN_PROGRESS,
+    Attempt,
     UploadStore,
 )
 
@@ -167,11 +168,12 @@ def test_the_ten_minute_limit_still_applies(tmp_path):
 def test_two_posts_at_once_one_receives_and_the_other_gets_409(tmp_path):
     _server, http, store, _clock, path, upload_id = _link(tmp_path)
     token = path.rsplit("/", 1)[1]
-    assert store.begin_upload(token) == (upload_id, None)  # the first POST is still streaming
+    first = store.begin_upload(token)  # the first POST is still streaming
+    assert first.upload_id == upload_id
     second = http.post(path, content=FILE_HEAD + PDF + CLOSING, headers=MULTIPART)
     assert second.status_code == 409
     assert "Um envio já está em andamento. Espere alguns segundos e tente de novo." in second.text
-    store.release_link(upload_id)
+    assert store.release_link(first) is True
     assert http.post(path, content=FILE_HEAD + PDF + CLOSING, headers=MULTIPART).status_code == 200
 
 
@@ -189,18 +191,20 @@ def test_the_state_change_is_atomic_across_threads(tmp_path):
         thread.start()
     for thread in threads:
         thread.join()
-    assert sum(1 for upload_id, _ in results if upload_id) == 1
-    assert [error for upload_id, error in results if not upload_id] == [UPLOAD_IN_PROGRESS] * 7
+    assert sum(1 for result in results if isinstance(result, Attempt)) == 1
+    assert [result for result in results if isinstance(result, str)] == [UPLOAD_IN_PROGRESS] * 7
 
 
 def test_a_stale_receiving_link_is_free_again(tmp_path):
     _server, _http, store, clock, path, upload_id = _link(tmp_path)
     token = path.rsplit("/", 1)[1]
-    assert store.begin_upload(token)[0] == upload_id
+    first = store.begin_upload(token)
+    assert first.upload_id == upload_id
     clock.now += RECEIVING_STALE_SECONDS - 1
-    assert store.begin_upload(token) == (None, UPLOAD_IN_PROGRESS)
+    assert store.begin_upload(token) == UPLOAD_IN_PROGRESS
     clock.now += 2
-    assert store.begin_upload(token)[0] == upload_id  # the abandoned try is taken over, as attempt 2
+    second = store.begin_upload(token)  # the abandoned try is taken over, as attempt 2
+    assert second.upload_id == upload_id and second.attempt_id != first.attempt_id
 
 
 def test_a_cancelled_upload_counts_as_an_attempt_and_frees_the_link(tmp_path):
@@ -208,7 +212,7 @@ def test_a_cancelled_upload_counts_as_an_attempt_and_frees_the_link(tmp_path):
     _drive(server, path, [FILE_HEAD + PDF], "cancel")
     assert _incoming(tmp_path) == []
     assert http.post(path, content=FILE_HEAD + PDF + CLOSING, headers=MULTIPART).status_code == 200
-    assert store.begin_upload(path.rsplit("/", 1)[1]) == (None, UPLOAD_EXPIRED)  # used now
+    assert store.begin_upload(path.rsplit("/", 1)[1]) == UPLOAD_EXPIRED  # used now
 
 
 def test_an_old_database_gets_the_new_columns(tmp_path):
@@ -240,3 +244,102 @@ def test_the_whole_upload_still_works_through_the_chat_flow(tmp_path):
     assert store.staged(upload_id, "health", str(10000001)).media_type == "application/pdf"
     added = _call(server, "add_entry", {**entry(), "attachments": [upload_id]})
     assert "id" in added and "error" not in added
+
+
+# --- eighth review: an old try must not touch the new one ------------------------------------------
+
+
+def _cut_body_attempt(store, token, clock):
+    """An attempt that stalls: it holds the link, with a partial file."""
+    attempt = store.begin_upload(token)
+    store.incoming_path(attempt).write_bytes(PDF[:10])
+    return attempt
+
+
+def test_the_partial_files_of_two_attempts_are_never_the_same(tmp_path):
+    _server, _http, store, clock, path, upload_id = _link(tmp_path)
+    token = path.rsplit("/", 1)[1]
+    old = _cut_body_attempt(store, token, clock)
+    clock.now += RECEIVING_STALE_SECONDS + 1
+    new = store.begin_upload(token)
+    assert old.attempt_id != new.attempt_id
+    assert store.incoming_path(old) != store.incoming_path(new)
+    assert store.incoming_path(old).name == f".incoming-{upload_id}-{old.attempt_id}"
+    assert store.incoming_path(new).name == f".incoming-{upload_id}-{new.attempt_id}"
+
+
+def test_an_old_attempt_that_ends_after_the_new_one_took_over_changes_nothing(tmp_path):
+    _server, _http, store, clock, path, upload_id = _link(tmp_path)
+    token = path.rsplit("/", 1)[1]
+    old = _cut_body_attempt(store, token, clock)
+    clock.now += RECEIVING_STALE_SECONDS + 1
+    new = store.begin_upload(token)
+    store.incoming_path(new).write_bytes(PDF)
+    store.incoming_path(old).write_bytes(PDF[:10] + b"OLD BYTES")  # the slow phone finally finishes
+
+    assert store.stage(old, "application/pdf") is False  # not promoted
+    assert not (store.staging / upload_id).exists()
+    assert store.release_link(old) is False  # and it does not free the link
+    assert store.begin_upload(token) == UPLOAD_IN_PROGRESS  # the new attempt still holds it
+    assert store.incoming_path(new).read_bytes() == PDF  # the new file was not touched
+
+    assert store.stage(new, "application/pdf") is True  # the new one ends normally
+    assert (store.staging / upload_id).read_bytes() == PDF
+    assert store.staged(upload_id, "health", str(10000001)).media_type == "application/pdf"
+
+
+def test_an_old_request_that_loses_its_turn_deletes_only_its_own_file(tmp_path, caplog):
+    """The same thing through the route, with two requests alive at once."""
+    server, _http, store, clock, path, upload_id = _link(tmp_path)
+    app = wrap_app(server.streamable_http_app(), PEPPER)
+    caplog.set_level("INFO", logger="personal_brain.events")
+    answers: dict[str, int] = {}
+
+    async def scenario():
+        gates = {"old": asyncio.Event(), "new": asyncio.Event()}
+
+        def request(name, first, rest):
+            queue = [first]
+
+            async def receive():
+                if queue:
+                    return {"type": "http.request", "body": queue.pop(0), "more_body": True}
+                await gates[name].wait()
+                return {"type": "http.request", "body": rest, "more_body": False}
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    answers[name] = message["status"]
+
+            return asyncio.ensure_future(app(_asgi_scope(path), receive, send))
+
+        async def partial_files(count):
+            for _ in range(300):
+                files = sorted(p.name for p in _incoming(tmp_path))
+                if len(files) == count:
+                    return files
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"expected {count} partial files, saw {len(_incoming(tmp_path))}")
+
+        old = request("old", FILE_HEAD + PDF[:10], PDF[10:] + CLOSING)
+        (old_file,) = await partial_files(1)
+        clock.now += RECEIVING_STALE_SECONDS + 1  # the first try is now "abandoned"
+        new = request("new", FILE_HEAD + PDF[:10], PDF[10:] + CLOSING)
+        both = await partial_files(2)
+        assert len(set(both)) == 2 and old_file in both  # two files, never the same one
+        new_file = next(name for name in both if name != old_file)
+
+        gates["old"].set()  # the slow phone finishes first, after the new try took over
+        await old
+        assert answers["old"] == 409  # upload_in_progress: it lost its turn
+        assert sorted(p.name for p in _incoming(tmp_path)) == [new_file]  # only its own file is gone
+        assert not (store.staging / upload_id).exists()  # nothing promoted, the link is not free
+        assert store.begin_upload(path.rsplit("/", 1)[1]) == UPLOAD_IN_PROGRESS
+
+        gates["new"].set()  # the new try ends normally
+        await new
+        assert answers["new"] == 303
+
+    asyncio.run(scenario())
+    assert _incoming(tmp_path) == []
+    assert (store.staging / upload_id).read_bytes() == PDF  # the new try's bytes, not a mix

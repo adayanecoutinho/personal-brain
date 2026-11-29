@@ -152,7 +152,10 @@ issued keep their scopes. **After removing a write scope, run
   file arrives whole and passes the checks; a cut, cancelled or refused upload
   frees the link for another try, up to 3 tries. A second POST while one is
   still receiving gets `upload_in_progress` (409); a try that has been receiving
-  for more than 2 minutes counts as abandoned. `add_entry` must claim
+  for more than 2 minutes counts as abandoned. Each try has a random attempt id
+  and its own partial file (`.incoming-<upload id>-<attempt id>`); a try that lost
+  its turn can neither stage a file nor free the link, and deletes only its own
+  partial file. `add_entry` must claim
   the received file within 30 minutes; an unclaimed file is deleted by an
   hourly clean-up (so after 30 minutes, within the next hour).
 - At most 5 upload links can be open per user, and uploads are refused with

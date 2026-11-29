@@ -63,6 +63,10 @@ one-time `chown 10001` / `chmod 700`:
 
 If the process cannot write `auth.db`, check the owner of `/data/auth` first.
 
+The same applies to `/data/uploads` (originals waiting for `add_entry`, ADR 018):
+the image creates it with owner 10001 and mode 700, and a new named volume
+inherits that. Mount it only on `brain-public`.
+
 ## 4. Create the Claude client
 
 On the server, with `TOKEN_PEPPER` already in the environment:
@@ -78,17 +82,116 @@ The command prints the client id and the client secret once. Put both in the
 Claude connector's advanced settings. The server stores only a digest of the
 secret.
 
-## 5. Opening the route
+## 5. Writes from chat (ADR 017, ADR 018)
+
+Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
+mounts the data repository read-write at `/data/records`, and gets the
+`/data/uploads` volume. `brain-private` keeps the repository `:ro`, without
+`--writable` and without `/data/uploads`. `scripts/check-deploy.py` fails if
+`brain-private` runs with `--writable` or mounts anything read-write other than
+its index (`/data/index`). Without `--auth`, `--writable` over HTTP only starts
+on `127.0.0.1` or `localhost`.
+
+### One-time ownership change of the data repository
+
+The process runs as uid 10001 and commits with the `git` CLI, so the data
+repository (its `.git` folder included) must belong to uid 10001. Before
+changing anything, write down:
+
+- the current owner of the repository folder and its `HEAD`;
+- every other reader of the repository (the backup, other scripts) and the
+  user each one runs as.
+
+Then, on the host:
+
+```
+chown -R 10001 <data repository>
+```
+
+A reader that runs as another user may now get `fatal: detected dubious
+ownership` from its own `git`. Do not silence that with a global
+`safe.directory = *`. Stop, and decide per reader (for example a
+`safe.directory` entry for that one path in that user's config).
+
+The server ignores global and system git configuration and hooks. It commits
+with the author `Personal Brain <brain@localhost>` and the message
+`add <id>` or `confirm <id>`. Both services re-read `HEAD` at most every 30
+seconds, so commits from Obsidian or from the other service show up without a
+restart.
+
+### Granting the write scopes
+
+Existing clients keep their scopes. To let the Claude client write, change its
+maximum scopes without creating a new secret:
+
+```
+personal-brain auth set-scopes \
+  --auth-db /data/auth/auth.db \
+  --client-id <client id> \
+  --max-scopes brain:health:read,brain:health:write,brain:training:read,brain:training:write
+```
+
+It prints only `ok`. Every write scope needs the read scope of the same domain.
+Then reconnect the connector in Claude. The consent page lists the write
+scopes unchecked; check only the ones you want. `--domains` still caps
+everything.
+
+`set-scopes` only changes what the client may ask for next time. Tokens already
+issued keep their scopes. **After removing a write scope, run
+`personal-brain auth revoke-all`** so that no live token can still write.
+
+### Upload and download links
+
+- An upload link works for 10 minutes and for one file. `add_entry` must claim
+  the received file within 30 minutes; an unclaimed file is deleted by an
+  hourly clean-up (so after 30 minutes, within the next hour).
+- At most 5 upload links can be open per user, and uploads are refused with
+  `staging_full` once `/data/uploads` holds 200 MB.
+- `/upload/` and `/download/` are rate-limited like `/authorize`, per prefix.
+- `personal-brain auth revoke-all --auth-db /data/auth/auth.db --uploads /data/uploads`
+  also invalidates every open upload and download link and deletes unclaimed
+  staged files (`--uploads` defaults to `/data/uploads` when it holds
+  `uploads.db`).
+- **The reverse proxy must not write access logs for `/upload/` or
+  `/download/`.** The token is in the URL path; an access log would keep a
+  working link for its lifetime.
+
+### Migrating existing originals
+
+`personal-brain migrate-attachments --records /data/records --dry-run` prints
+four counts and no names: records that would change, files linked, files no
+record links to, and links to missing files. Without `--dry-run` it fills the
+`attachments` field from the Obsidian links in one commit and changes only the
+front matter.
+
+## 6. Opening the route
 
 A later, separate change applies the public service and opens the proxy route.
 That step is outside this document and happens only after a security review
 and an explicit approval. `personal-brain auth revoke-all` signs every client
 out without deleting the pre-registered client.
 
-## 6. Rate limit
+## 7. Rate limit
 
 The public process applies a simple in-process limit of 60 requests per minute,
-per client address, on `/authorize`, `/token` and `/oauth/github/callback`.
+per client address, on `/authorize`, `/token` and `/oauth/github/callback`, and
+on every path under `/upload/` and `/download/` (one bucket per prefix).
 A request over the limit receives `429` with `Retry-After: 60`. This is not a
 substitute for limits at the reverse proxy.
+
+Behind the proxy (Traefik in Coolify), every connection comes from the proxy's
+address, so without more setup all clients share one bucket and a client with no
+token could use up the limit for the owner's own uploads and downloads. Set
+`FORWARDED_ALLOW_IPS` in the `brain-public` service to the **address of the proxy
+on the Coolify network** (for example the proxy container's IP, or the subnet's
+single address). The process then passes `proxy_headers=True` and
+`forwarded_allow_ips=<value>` to uvicorn, which reads the client address from
+`X-Forwarded-For` only when the request comes from that address. Rules:
+
+- **Never use `*`.** It would trust the header from any caller, and a client could pick
+  its own bucket and dodge the limit. The process refuses to start with `*`.
+- Without the variable the behaviour is the one above: one bucket per peer address,
+  and `X-Forwarded-For` is ignored.
+- The proxy must overwrite `X-Forwarded-For` (Traefik does) and the service must not
+  be reachable except through the proxy.
 

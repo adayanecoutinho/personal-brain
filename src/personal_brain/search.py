@@ -9,6 +9,7 @@ Prefix matching, period and status filters: docs/adr/014-prefix-matching-and-fil
 from __future__ import annotations
 
 import calendar
+import json
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -117,8 +118,15 @@ def effective_domains(
 
 
 _COLUMNS = (
-    "r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.source, r.sha256"
+    "r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.source, r.sha256,"
+    " r.attachments != '[]' AS has_original"
 )
+
+
+def _result(row: sqlite3.Row) -> dict:
+    result = dict(row)
+    result["has_original"] = bool(result["has_original"])
+    return result
 
 
 def search(
@@ -152,7 +160,7 @@ def search(
                 " ORDER BY r.date_start DESC, r.id LIMIT ?",
                 (*params, limit),
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [_result(row) for row in rows]
 
         results: list[dict] = []
         seen: set[str] = set()
@@ -174,19 +182,26 @@ def search(
             for row in rows:
                 if row["id"] not in seen and len(results) < limit:
                     seen.add(row["id"])
-                    results.append(dict(row))
+                    results.append(_result(row))
     return results
 
 
 def read_entry(
     db_path: Path, record_id: str, domains: Iterable[str] | None = None
 ) -> dict | None:
-    """One full record by id, or None if it doesn't exist or is outside `domains`."""
+    """One full record by id, or None if it doesn't exist or is outside `domains`.
+
+    `attachments` lists the name, type and size of each original (ADR 018).
+    """
     where, params = _domain_filter(domains)
     with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
         row = conn.execute(
             "SELECT r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.body,"
-            f" r.source, r.sha256 FROM records r WHERE r.id = ?{where}",
+            f" r.source, r.sha256, r.attachments FROM records r WHERE r.id = ?{where}",
             (record_id, *params),
         ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    entry = dict(row)
+    entry["attachments"] = json.loads(entry["attachments"])
+    return entry

@@ -7,6 +7,7 @@ scope. Answer quality of the client model is evaluated separately.
 
 from __future__ import annotations
 
+import shutil
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +15,14 @@ from pathlib import Path
 import yaml
 
 from .search import search
+
+# Fictional originals for write cases (ADR 018). Bytes only need a real signature.
+FICTIONAL_FILES: dict[str, bytes] = {
+    "pdf": b"%PDF-1.4\n% fictional original for the public evaluation\n%%EOF\n",
+    "png": b"\x89PNG\r\n\x1a\n" + b"\x00" * 24,
+}
+EVAL_PEPPER = "fictional-evaluation-pepper-not-a-secret"
+EVAL_SUBJECT = "eval"
 
 TOP_K = 5
 
@@ -35,6 +44,50 @@ def load_cases(path: Path) -> list[dict]:
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate case ids")
     return cases
+
+
+def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Path:
+    """Copy the fictional records into a fresh Git repository and run the write cases.
+
+    Each case with `add_entry` adds one record through the real writer (with an
+    optional fictional original) and then expects that record in its search.
+    Returns the repository root to index.
+    """
+    from .gitrepo import GitRepo
+    from .records import DOMAINS
+    from .refresh import IndexRefresher
+    from .uploads import UploadStore
+    from .writes import Writer
+
+    root = workdir / "records"
+    shutil.copytree(records_dir, root)
+    repo = GitRepo(root)
+    repo.run("init", "--quiet")
+    repo.run("add", "--all")
+    repo.run("commit", "--quiet", "--no-verify", "-m", "fictional records")
+    uploads = UploadStore(workdir / "uploads", EVAL_PEPPER)
+    writer = Writer(root, IndexRefresher(root, workdir / "write.db", repo), repo=repo, uploads=uploads)
+
+    for case in cases:
+        spec = case.get("add_entry")
+        if not spec:
+            continue
+        spec = {key: str(value) for key, value in spec.items()}  # YAML may parse dates
+        kind = spec.pop("attachment", None)
+        upload_ids = []
+        if kind:
+            token, upload_id = uploads.create_upload(spec["domain"], EVAL_SUBJECT)
+            uploads.claim_link(token)
+            uploads.incoming_path(upload_id).write_bytes(FICTIONAL_FILES[kind])
+            uploads.stage(upload_id, "application/pdf" if kind == "pdf" else "image/png")
+            upload_ids.append(upload_id)
+        result = writer.add_entry(
+            **spec, attachments=upload_ids, write_domains=sorted(DOMAINS), subject=EVAL_SUBJECT
+        )
+        if "error" in result:
+            raise ValueError(f"write case {case['id']} failed: {result['error']}")
+        case["expected_ids"] = [result["id"]]
+    return root
 
 
 def run_case(db: Path, case: dict) -> CaseResult:
@@ -74,6 +127,11 @@ def run_case(db: Path, case: dict) -> CaseResult:
             wrong = [r for r in results if r["id"] in expected and r["review_status"] != status]
             if wrong:
                 reasons.append("wrong_status")
+
+        if case.get("expected_has_original"):
+            without = [r for r in results if r["id"] in expected and not r.get("has_original")]
+            if without:
+                reasons.append("missing_original")
 
     forbidden = set(case.get("forbid_types", []))
     if forbidden and any(r["event_type"] in forbidden for r in results):

@@ -1,6 +1,6 @@
 # 018. Original files: upload and download links
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 019](019-attach-to-existing-record.md) (`attach_to_entry` adds originals to an existing record)
 - **Date:** 2026-11-28
 - **Amends:** [ADR 017](017-writes-from-chat.md) (`add_entry` gains `attachments`)
 - **Builds on:** [ADR 002](002-git-repository-as-source-of-truth.md) (one commit per change), [ADR 012](012-invalid-records-degrade-gracefully.md) (error codes), [ADR 015](015-oauth-with-github-login.md) (scopes and token hashing)

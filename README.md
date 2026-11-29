@@ -122,11 +122,12 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period or review status. The query may be empty when a filter is given ([ADR 014](docs/adr/014-prefix-matching-and-filters.md)) | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
 | `read_entry(id)` | Read one full record | All fields plus `body`, and `attachments` (name, type and size of each original) |
 
-Search results also carry `has_original`. With `serve --writable` (only on `brain-public`), four more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md)). There is no edit, delete or list tool.
+Search results also carry `has_original`. With `serve --writable` (only on `brain-public`), five more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md)). There is no edit, delete or list tool.
 
 | Tool | Purpose | Needs |
 |---|---|---|
 | `add_entry(domain, event_type, date, title, body, source, attachments=None)` | Adds one record, always `pending`, in one commit with its originals | read and write scope of the domain |
+| `attach_to_entry(id, attachments)` | Adds 1 to 5 originals (`upload_id` values) to a record that already exists, in one commit; at most 5 in total; `review_status` does not change | read and write scope of the domain |
 | `confirm_entry(id)` | Moves one record from `pending` to `confirmed` (only when the owner explicitly confirms it) | read and write scope |
 | `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
 | `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |

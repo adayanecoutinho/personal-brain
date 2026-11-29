@@ -28,6 +28,7 @@ logger = logging.getLogger("personal_brain.events")
 ENTRY_ADDED = "entry.added"
 ENTRY_CONFIRMED = "entry.confirmed"
 ENTRY_REJECTED = "entry.rejected"
+ATTACHMENT_ATTACHED = "attachment.attached"
 ATTACHMENT_UPLOADED = "attachment.uploaded"
 ATTACHMENT_REJECTED = "attachment.rejected"
 ATTACHMENT_DOWNLOADED = "attachment.downloaded"

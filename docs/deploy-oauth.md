@@ -82,7 +82,7 @@ The command prints the client id and the client secret once. Put both in the
 Claude connector's advanced settings. The server stores only a digest of the
 secret.
 
-## 5. Writes from chat (ADR 017, ADR 018)
+## 5. Writes from chat (ADR 017, ADR 018, ADR 019)
 
 Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
 mounts the data repository read-write at `/data/records`, and gets the
@@ -155,7 +155,7 @@ issued keep their scopes. **After removing a write scope, run
   for more than 2 minutes counts as abandoned. Each try has a random attempt id
   and its own partial file (`.incoming-<upload id>-<attempt id>`); a try that lost
   its turn can neither stage a file nor free the link, and deletes only its own
-  partial file. `add_entry` must claim
+  partial file. `add_entry` or `attach_to_entry` must claim
   the received file within 30 minutes; an unclaimed file is deleted by an
   hourly clean-up (so after 30 minutes, within the next hour).
 - At most 5 upload links can be open per user, and uploads are refused with
@@ -176,6 +176,31 @@ issued keep their scopes. **After removing a write scope, run
 - **The reverse proxy must not write access logs for `/upload/` or
   `/download/`.** The token is in the URL path; an access log would keep a
   working link for its lifetime.
+
+### Attaching an original to an existing record
+
+`attach_to_entry(id, attachments)` (ADR 019) takes 1 to 5 `upload_id` values and
+adds the files to a record that already exists. It needs no new mount, flag or
+scope: it runs only with `--writable --uploads`, it needs the write scope and the
+read scope of the record's domain, and it uses the same write lock as `add_entry`.
+
+- The record is read from the disk inside the lock, never from the index. It
+  keeps its `review_status` and `confirmed_at`: a confirmed record stays confirmed.
+- The files go to `<domain>/attachments/` with a name made by the server, the names
+  join the `attachments` list, a link goes at the end of the body, and everything is
+  one commit, `attach <id>`. A record holds at most 5 originals in total.
+- The edit only adds lines, with the line ending of the file, and uses the same
+  code as `migrate-attachments`. The server checks its own diff before the commit.
+  A flow-style list (`attachments: [a, b]`) is refused with `unsupported_front_matter`.
+  A file without a final newline keeps no final newline; only its old last line gains one.
+- On any failure the record goes back byte for byte, the moved files are removed, and
+  the uploads stay available until they expire (30 minutes after they arrived).
+- Errors: `not_found`, `invalid_record`, `too_many_attachments`,
+  `upload_not_received`, `upload_expired`, `upload_wrong_domain`,
+  `unsupported_front_matter`, `insufficient_scope`, `commit_failed`.
+- The log line is `attachment.attached ok`: no record reference, name, size or type.
+- Check a real attach with `git show --numstat HEAD`: the record must show added lines
+  and `0` removed (an empty `attachments:` line is the one that may be replaced).
 
 ### Migrating existing originals
 

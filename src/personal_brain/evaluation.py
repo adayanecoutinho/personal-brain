@@ -50,7 +50,8 @@ def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Pa
     """Copy the fictional records into a fresh Git repository and run the write cases.
 
     Each case with `add_entry` adds one record through the real writer (with an
-    optional fictional original) and then expects that record in its search.
+    optional fictional original) and then expects that record in its search. A case with
+    `attach_to` adds a fictional original to an existing record (ADR 019).
     Returns the repository root to index.
     """
     from .gitrepo import GitRepo
@@ -68,19 +69,34 @@ def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Pa
     uploads = UploadStore(workdir / "uploads", EVAL_PEPPER)
     writer = Writer(root, IndexRefresher(root, workdir / "write.db", repo), repo=repo, uploads=uploads)
 
+    def stage_fictional(domain: str, kind: str) -> str:
+        token, upload_id = uploads.create_upload(domain, EVAL_SUBJECT)
+        attempt = uploads.begin_upload(token)
+        uploads.incoming_path(attempt).write_bytes(FICTIONAL_FILES[kind])
+        uploads.stage(attempt, "application/pdf" if kind == "pdf" else "image/png")
+        return upload_id
+
     for case in cases:
+        attach = case.get("attach_to")
+        if attach:  # ADR 019: an original for a record that already exists
+            domain = attach["domain"]
+            result = writer.attach_to_entry(
+                attach["id"],
+                [stage_fictional(domain, attach["attachment"])],
+                read_domains=sorted(DOMAINS),
+                write_domains=sorted(DOMAINS),
+                subject=EVAL_SUBJECT,
+            )
+            if "error" in result:
+                raise ValueError(f"write case {case['id']} failed: {result['error']}")
+            case["expected_ids"] = [attach["id"]]
+            continue
         spec = case.get("add_entry")
         if not spec:
             continue
         spec = {key: str(value) for key, value in spec.items()}  # YAML may parse dates
         kind = spec.pop("attachment", None)
-        upload_ids = []
-        if kind:
-            token, upload_id = uploads.create_upload(spec["domain"], EVAL_SUBJECT)
-            attempt = uploads.begin_upload(token)
-            uploads.incoming_path(attempt).write_bytes(FICTIONAL_FILES[kind])
-            uploads.stage(attempt, "application/pdf" if kind == "pdf" else "image/png")
-            upload_ids.append(upload_id)
+        upload_ids = [stage_fictional(spec["domain"], kind)] if kind else []
         result = writer.add_entry(
             **spec, attachments=upload_ids, write_domains=sorted(DOMAINS), subject=EVAL_SUBJECT
         )

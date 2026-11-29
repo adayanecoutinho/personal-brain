@@ -16,8 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
+from .byteedit import UnsupportedFrontMatter, add_attachment_names, only_added_lines
 from .gitrepo import GitError, GitRepo
 from .records import (
     ATTACHMENTS_FOLDER,
@@ -67,50 +66,6 @@ def _linked_names(rel: str, domain: str, body: str) -> tuple[list[str], int]:
     return names, missing
 
 
-_EMPTY_KEY = re.compile(r"^attachments:\s*(\[\s*\]|null|~|Null|NULL)?\s*$")
-
-
-def _empty_key_line(lines: list[str], end: int) -> int | None:
-    """Index of an empty `attachments:` line (`[]`, `null`, `~` or nothing), else None.
-
-    Raises ValueError when the key exists in another form: never write a second key.
-    """
-    found = None
-    for i in range(1, end):
-        if lines[i].startswith("attachments:"):
-            nxt = lines[i + 1] if i + 1 < end else ""
-            if found is not None or not _EMPTY_KEY.match(lines[i].rstrip("\r\n")) or nxt[:1] in ("-", " ", "\t"):
-                raise ValueError("attachments key in an unexpected form")
-            found = i
-    return found
-
-
-def _line_ending(line: str) -> str:
-    for ending in ("\r\n", "\n", "\r"):
-        if line.endswith(ending):
-            return ending
-    return "\n"
-
-
-def with_attachments(text: str, names: list[str]) -> str:
-    """Set the `attachments` list just before the closing `---`. Nothing else changes.
-
-    `text` must come from `bytes.decode`, not from text mode, so line endings survive.
-    An empty `attachments:` line (`[]`, `null`) is replaced, so the key never repeats.
-    """
-    lines = text.splitlines(keepends=True)
-    end = next(i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---")
-    empty = _empty_key_line(lines, end)
-    if empty is not None:
-        del lines[empty]
-        end -= 1
-    newline = _line_ending(lines[end - 1])  # same ending as the line just before the new ones
-    block = yaml.safe_dump({"attachments": names}, sort_keys=False, allow_unicode=True,
-                           default_flow_style=False, width=1_000_000)
-    inserted = [line + newline for line in block.splitlines()]
-    return "".join(lines[:end] + inserted + lines[end:])
-
-
 def plan_migration(root: Path) -> MigrationPlan:
     plan = MigrationPlan()
     listed: set[tuple[str, str]] = set()
@@ -134,8 +89,8 @@ def plan_migration(root: Path) -> MigrationPlan:
         listed.update((record.domain, n) for n in record.attachments)
         if existing and not record.attachments:
             try:
-                plan.changes[rel] = with_attachments(text, existing)
-            except ValueError:
+                plan.changes[rel] = add_attachment_names(text, existing)
+            except UnsupportedFrontMatter:
                 continue  # left for a manual edit; never a duplicate key
     for folder in sorted(root.glob(f"*/{ATTACHMENTS_FOLDER}")):
         domain = folder.parent.name
@@ -161,24 +116,6 @@ def _check_only_front_matter(old: str, new: str, rel: str, names: list[str]) -> 
         raise RecordError("migration_mismatch", rel, "migration would change more than attachments")
 
 
-def _check_only_added_lines(old: bytes, new: bytes, rel: str) -> None:
-    """Every old line is still there, in order, byte for byte. Lines may only be added.
-
-    The one exception is a single empty `attachments:` line, which the new block replaces.
-    """
-    old_lines = old.splitlines(keepends=True)
-    i = 0
-    removed = False
-    for line in new.splitlines(keepends=True):
-        if i < len(old_lines) and line != old_lines[i] and not removed and old_lines[i].startswith(b"attachments:"):
-            removed = True  # the empty key that the new block replaces
-            i += 1
-        if i < len(old_lines) and line == old_lines[i]:
-            i += 1  # an old line, untouched
-    if i != len(old_lines):
-        raise RecordError("migration_mismatch", rel, "migration would change more than added lines")
-
-
 def run_migration(root: Path, repo: GitRepo | None = None) -> dict[str, int]:
     """Apply the plan and make one commit. On failure, every file is restored."""
     repo = repo or GitRepo(root)
@@ -194,7 +131,8 @@ def run_migration(root: Path, repo: GitRepo | None = None) -> dict[str, int]:
                 names = [n for n in parse_record(text, rel).attachments]
                 new = text.encode("utf-8")
                 _check_only_front_matter(old.decode("utf-8"), text, rel, names)
-                _check_only_added_lines(old, new, rel)
+                if not only_added_lines(old, new):
+                    raise RecordError("migration_mismatch", rel, "migration would change more than added lines")
                 originals[rel] = old
                 path.write_bytes(new)
             repo.commit(sorted(plan.changes), COMMIT_MESSAGE)

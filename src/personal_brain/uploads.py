@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS download_links (
 
 # Error codes (ADR 018 / ADR 012 style)
 UPLOAD_NOT_RECEIVED = "upload_not_received"
+UPLOAD_USED = "upload_used"  # the link already received a file (page text only)
 UPLOAD_EXPIRED = "upload_expired"
 UPLOAD_WRONG_DOMAIN = "upload_wrong_domain"
 UNSUPPORTED_TYPE = "unsupported_type"
@@ -150,9 +151,11 @@ class UploadStore:
         """None if the link can still receive a file, else an error code."""
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT used, expires_at FROM upload_links WHERE token_digest = ?",
+                "SELECT used, expires_at, received_at FROM upload_links WHERE token_digest = ?",
                 (digest(self.pepper, token),),
             ).fetchone()
+        if row is not None and row["received_at"] is not None:
+            return UPLOAD_USED  # a second visit to a link that worked: say so, do not call it expired
         if row is None or row["used"] or row["expires_at"] < self._now():
             return UPLOAD_EXPIRED
         return None

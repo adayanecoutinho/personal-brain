@@ -92,6 +92,12 @@ mounts the data repository read-write at `/data/records`, and gets the
 its index (`/data/index`). Without `--auth`, `--writable` over HTTP only starts
 on `127.0.0.1` or `localhost`.
 
+Runbook note: in Coolify, re-creating the File Storage that mounts the data
+repository at `/data/records` on the private service through the interface puts
+the mount back to read-write. After any change to that service's storage, run
+`docker inspect` on the container and confirm that `/data/records` shows
+`"RW": false`. A file created there must fail with "Read-only file system".
+
 ### One-time ownership change of the data repository
 
 The process runs as uid 10001 and commits with the `git` CLI, so the data
@@ -147,6 +153,10 @@ issued keep their scopes. **After removing a write scope, run
   hourly clean-up (so after 30 minutes, within the next hour).
 - At most 5 upload links can be open per user, and uploads are refused with
   `staging_full` once `/data/uploads` holds 200 MB.
+- A successful upload answers `303` to `/upload/done`, a static page that tells
+  the user to go back to the chat and say "enviei". Reloading it never sends the
+  file again. Opening a link that already received a file shows
+  "Este link já recebeu um arquivo"; any other dead link says it expired.
 - `/upload/` and `/download/` are rate-limited like `/authorize`, per prefix.
 - `personal-brain auth revoke-all --auth-db /data/auth/auth.db --uploads /data/uploads`
   also invalidates every open upload and download link and deletes unclaimed
@@ -163,6 +173,10 @@ four counts and no names: records that would change, files linked, files no
 record links to, and links to missing files. Without `--dry-run` it fills the
 `attachments` field from the Obsidian links in one commit and changes only the
 front matter.
+Files are read and written as bytes: a CRLF record stays CRLF, a file without a
+final newline keeps its last line, and the run aborts and restores the files if
+any existing line would change. Check the result with `git show --numstat HEAD`:
+every changed file must show added lines and `0` removed.
 
 ## 6. Opening the route
 

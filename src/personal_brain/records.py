@@ -4,14 +4,15 @@ A record is the unit of memory. The front matter carries the structured fields
 the index needs; the Markdown body carries the human-readable content. The first
 folder of a record's path is its domain (health, training, ...).
 See docs/adr/004-markdown-yaml-records.md, docs/adr/005-pending-before-confirmed.md
-and docs/adr/011-domains-and-scopes.md.
+and docs/adr/011-domains-and-scopes.md. Originals listed in `attachments`:
+docs/adr/018-attachments.md.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -29,6 +30,7 @@ REQUIRED_FIELDS = ("id", "event_type", "date", "review_status", "title")
 # Nothing is inferred (a record dated "2026-03" never becomes "2026-03-01").
 DATE_PATTERN = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+ATTACHMENTS_FOLDER = "attachments"
 
 
 class RecordError(ValueError):
@@ -39,10 +41,12 @@ class RecordError(ValueError):
     (docs/adr/007-no-content-in-logs.md).
     """
 
-    def __init__(self, code: str, source: str, detail: str):
+    def __init__(self, code: str, source: str, detail: str, *, fatal: bool = True):
         super().__init__(f"{source}: {detail}")
         self.code = code
         self.source = source
+        # A non-fatal error is reported, but the record stays readable (ADR 018).
+        self.fatal = fatal
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,7 @@ class Record:
     body: str
     source: str
     sha256: str
+    attachments: tuple[str, ...] = ()
 
 
 def _split_front_matter(text: str, source: str) -> tuple[dict, str]:
@@ -110,6 +115,13 @@ def parse_record(text: str, source: str) -> Record:
         raise RecordError("unknown_review_status", source, f"unknown review_status {review_status!r}")
     if not DATE_PATTERN.match(date):
         raise RecordError("invalid_date", source, "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    raw_attachments = meta.get("attachments")
+    if raw_attachments is None:
+        attachments: tuple[str, ...] = ()
+    elif isinstance(raw_attachments, list):
+        attachments = tuple(str(name) for name in raw_attachments)
+    else:
+        attachments = (str(raw_attachments),)  # reported as invalid_attachment by the caller
 
     return Record(
         id=record_id,
@@ -121,16 +133,60 @@ def parse_record(text: str, source: str) -> Record:
         body=body,
         source=source,
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        attachments=attachments,
     )
 
 
+def is_plain_file_name(name: str) -> bool:
+    """A bare file name: no folder, no parent reference, nothing hidden."""
+    return (
+        bool(name)
+        and "/" not in name
+        and "\\" not in name
+        and ".." not in name
+        and not name.startswith(".")
+        and name.strip() == name
+        and all(ch.isprintable() for ch in name)
+    )
+
+
+def attachment_path(root: Path, domain: str, name: str) -> Path:
+    return root / domain / ATTACHMENTS_FOLDER / name
+
+
+def check_attachments(root: Path, record: Record) -> tuple[Record, list[RecordError]]:
+    """Keep the valid originals of a record. Bad entries become non-fatal errors."""
+    if not record.attachments:
+        return record, []
+    good: list[str] = []
+    errors: list[RecordError] = []
+    raw = record.attachments
+    for name in raw:
+        if not is_plain_file_name(name) or not attachment_path(root, record.domain, name).is_file():
+            errors.append(
+                RecordError("invalid_attachment", record.source, "invalid or missing attachment", fatal=False)
+            )
+            continue
+        if name not in good:
+            good.append(name)
+    if tuple(good) == raw:
+        return record, errors
+    return replace(record, attachments=tuple(good)), errors
+
+
 def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
-    """Parse every `*.md` record under `root`, collecting all errors instead of stopping."""
+    """Parse every `*.md` record under `root`, collecting all errors instead of stopping.
+
+    Non-fatal errors (`fatal=False`) keep their record in the list.
+    """
     records: list[Record] = []
     errors: list[RecordError] = []
     seen: dict[str, str] = {}
     for path in sorted(root.rglob("*.md")):
         source = path.relative_to(root).as_posix()
+        parts = source.split("/")
+        if len(parts) > 2 and parts[1] == ATTACHMENTS_FOLDER:
+            continue  # an original stored as Markdown is a file, not a record
         try:
             record = parse_record(path.read_text(encoding="utf-8"), source)
         except RecordError as exc:
@@ -147,13 +203,16 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
             )
             continue
         seen[record.id] = source
+        record, attachment_errors = check_attachments(root, record)
+        errors.extend(attachment_errors)
         records.append(record)
     return records, errors
 
 
 def load_records(root: Path) -> list[Record]:
-    """Load every `*.md` record under `root`. Any invalid record is an error."""
+    """Load every `*.md` record under `root`. Any fatal error stops the load."""
     records, errors = validate_records(root)
-    if errors:
-        raise errors[0]
+    fatal = [error for error in errors if error.fatal]
+    if fatal:
+        raise fatal[0]
     return records

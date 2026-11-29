@@ -39,7 +39,9 @@ flowchart TB
 | `records.py` | Parses Markdown + YAML records and rejects anything invalid before it reaches the index. | [ADR 004](docs/adr/004-markdown-yaml-records.md) |
 | `index.py` | Builds a fresh SQLite FTS5 index and swaps it in atomically. | [ADR 003](docs/adr/003-sqlite-fts5-index.md) |
 | `search.py` | Read-only queries. User input is tokenized and quoted, so it can never be FTS5 syntax. | [ADR 003](docs/adr/003-sqlite-fts5-index.md) |
-| `server.py` | Exposes `search` and `read_entry` over MCP. | [ADR 001](docs/adr/001-python-and-official-mcp-sdk.md), [ADR 006](docs/adr/006-read-only-tools-first.md) |
+| `server.py` | Exposes `search` and `read_entry` over MCP; with `--writable`, also `add_entry`, `confirm_entry`, `create_upload_link` and `create_download_link`. | [ADR 001](docs/adr/001-python-and-official-mcp-sdk.md), [ADR 006](docs/adr/006-read-only-tools-first.md), [ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md) |
+| `writes.py`, `gitrepo.py`, `refresh.py` | Builds and commits records, one writer at a time; keeps each index in step with HEAD. | [ADR 017](docs/adr/017-writes-from-chat.md) |
+| `uploads.py`, `attachment_routes.py`, `migrate.py` | One-time upload and download links for originals; one-time migration of Obsidian links. | [ADR 018](docs/adr/018-attachments.md) |
 
 ## Record model
 
@@ -86,24 +88,35 @@ sequenceDiagram
 
 A rebuild loads and validates every record first. If any record is invalid, nothing is written and the current index keeps serving. On success, the new index is written to a temporary file and moved over the old one with `os.replace`, which is atomic on the same filesystem.
 
-### Capture (phase 4, planned)
+### Capture (phase 4)
 
 ```mermaid
 sequenceDiagram
     participant U as Owner
     participant C as MCP client
-    participant S as personal-brain
+    participant S as brain-public (--writable)
     participant R as data repository
     U->>C: Photo of a prescription
-    C->>C: Reads the image, extracts fields
-    C->>S: add_entry(fields) as pending
-    S->>R: commit (pending)
-    S-->>C: one-time upload link
-    U->>S: Uploads the original photo (evidence)
+    C->>S: create_upload_link("health")
+    S-->>C: one-time URL + upload_id
+    U->>S: Sends the original through the URL (staged in /data/uploads, no commit)
+    C->>S: add_entry(fields, attachments=[upload_id])
+    S->>R: one commit: record (pending) + original
     U->>C: "Confirm it"
     C->>S: confirm_entry(id)
     S->>R: commit (confirmed)
 ```
+
+How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md)):
+
+| Step | Module | Rule |
+|---|---|---|
+| Validate fields | `writes.py` | Lists of ADR 011, real calendar dates in the three precisions of ADR 004 (an unknown date is refused), one-line title up to 120 characters, body up to 20 KB, one-line `source` up to 200 characters, at most 5 originals |
+| Build the file | `writes.py` | The server makes the id (`<date>-<slug>-<4 random>`) and the path (`<domain>/<event type folder>/<id>.md`). The front matter comes from `yaml.safe_dump`; `review_status: pending` is always set by the server; the input `source` is stored as `origin`, because `source` already means the file path in every result. The text must pass `parse_record` and read back the same fields |
+| Commit | `gitrepo.py` | A lock file inside the repository's `.git` folder serializes writers. `git` runs with fixed arguments, no shell, no global or system config, no hooks, author `Personal Brain <brain@localhost>`, message `add <id>` or `confirm <id>`. A failed commit removes the new files and restores a confirmed file |
+| Index | `refresh.py` | The writer rebuilds its index after each commit. Both services compare HEAD with the indexed HEAD at most every 30 seconds, on the next tool call, and rebuild when it moved |
+| Originals | `uploads.py`, `attachment_routes.py` | Link tokens stored as HMAC digests in `/data/uploads/uploads.db` (not in `auth.db`). Type from the first bytes, 15 MB limit enforced while reading, server-made file names, staged files deleted after 24 hours unclaimed |
+| Logs | `events.py` | `entry.*` and `attachment.*` events in the auth format. Because the id contains the date and a slug of the title, the line carries `ref=<first 12 hex of sha256(id)>` instead of the id |
 
 ## Security and privacy
 
@@ -115,6 +128,8 @@ sequenceDiagram
 | Accidental writes through the query path | The query layer opens SQLite in read-only mode. Covered by tests. |
 | A client reading another domain's data (for example a training coach reading health records) | Per-caller domain scope enforced in SQL; out-of-scope records look exactly like missing ones ([ADR 011](docs/adr/011-domains-and-scopes.md)). |
 | AI hallucinations stored as facts | `pending` status, flagged in every result and in tool descriptions ([ADR 005](docs/adr/005-pending-before-confirmed.md)). |
+| Prompt injection turning into a write | Separate write scopes, unchecked by default; `confirm_entry` annotated destructive so clients ask on every call; tool descriptions; every write is a commit that `git revert` undoes ([ADR 017](docs/adr/017-writes-from-chat.md)). |
+| Malformed input breaking a record or escaping the folder | The server builds the path and the YAML; input never reaches the path; files are created exclusively ([ADR 017](docs/adr/017-writes-from-chat.md)). |
 | Data loss | Git history plus an encrypted off-site backup. A restore drill must pass before real data is migrated. |
 | Real data reaching the public repository | Real data never lives here; `.gitignore` blocks data files and CI runs a secret scan on every push ([ADR 009](docs/adr/009-public-code-private-data.md)). |
 

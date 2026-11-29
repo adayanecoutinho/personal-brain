@@ -7,11 +7,13 @@ failed build never replaces a working index. See docs/adr/003-sqlite-fts5-index.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from pathlib import Path
 
-from .records import load_records
+from .filetypes import UNKNOWN_TYPE, detect_file_type
+from .records import Record, attachment_path, load_records
 from .search import date_bounds
 
 SCHEMA = """
@@ -27,7 +29,8 @@ CREATE TABLE records (
     title TEXT NOT NULL,
     body TEXT NOT NULL,
     source TEXT NOT NULL,
-    sha256 TEXT NOT NULL
+    sha256 TEXT NOT NULL,
+    attachments TEXT NOT NULL DEFAULT '[]'  -- JSON: name, type and size of each original
 );
 CREATE VIRTUAL TABLE records_fts USING fts5(
     title,
@@ -37,6 +40,20 @@ CREATE VIRTUAL TABLE records_fts USING fts5(
     tokenize='unicode61 remove_diacritics 2'
 );
 """
+
+
+def _attachments_json(records_dir: Path, record: Record) -> str:
+    """Name, detected type and size of each original. The bytes are never indexed."""
+    items = []
+    for name in record.attachments:
+        path = attachment_path(records_dir, record.domain, name)
+        try:
+            size = path.stat().st_size
+            media_type = detect_file_type(path) or UNKNOWN_TYPE
+        except OSError:
+            continue
+        items.append({"name": name, "type": media_type, "size": size})
+    return json.dumps(items)
 
 
 def build_index(records_dir: Path, db_path: Path) -> int:
@@ -53,13 +70,14 @@ def build_index(records_dir: Path, db_path: Path) -> int:
         conn.executemany(
             "INSERT INTO records"
             " (id, domain, event_type, date, date_start, date_end,"
-            "  review_status, title, body, source, sha256)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  review_status, title, body, source, sha256, attachments)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     r.id, r.domain, r.event_type, r.date, *date_bounds(r.date),
                     r.review_status,
                     r.title, r.body, r.source, r.sha256,
+                    _attachments_json(records_dir, r),
                 )
                 for r in records
             ],

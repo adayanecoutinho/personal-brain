@@ -110,16 +110,26 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | scope (least privilege) | 4/4 | yes |
 | word variants (prefix) | 2/2 | yes |
 | timeline (period filter) | 3/3 | yes |
+| writes (added, then searched) | 3/3 | yes |
 | paraphrases | 0/3 | no, informational |
 
-**23/23 gating cases, 0 scope violations, MRR 0.972.** Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail: that is the measured limit of keyword search, and the evidence any move to semantic search has to beat.
+**26/26 gating cases, 0 scope violations, MRR 0.976.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail: that is the measured limit of keyword search, and the evidence any move to semantic search has to beat.
 
 ## Tools
 
 | Tool | Purpose | Returns |
 |---|---|---|
 | `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period or review status. The query may be empty when a filter is given ([ADR 014](docs/adr/014-prefix-matching-and-filters.md)) | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
-| `read_entry(id)` | Read one full record | All fields plus `body` |
+| `read_entry(id)` | Read one full record | All fields plus `body`, and `attachments` (name, type and size of each original) |
+
+Search results also carry `has_original`. With `serve --writable` (only on `brain-public`), four more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md)). There is no edit, delete or list tool.
+
+| Tool | Purpose | Needs |
+|---|---|---|
+| `add_entry(domain, event_type, date, title, body, source, attachments=None)` | Adds one record, always `pending`, in one commit with its originals | read and write scope of the domain |
+| `confirm_entry(id)` | Moves one record from `pending` to `confirmed` (only when the owner explicitly confirms it) | read and write scope |
+| `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
+| `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |
 
 ## Roadmap
 

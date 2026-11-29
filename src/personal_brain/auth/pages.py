@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from starlette.responses import HTMLResponse, Response
 
-from .scopes import SCOPE_TO_DOMAIN
+from .scopes import SCOPE_TO_DOMAIN, WRITE_SCOPE_TO_DOMAIN
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP_UNSAFE = frozenset(" \t\r\n;,'\"\\")
@@ -122,12 +122,16 @@ def consent_page(
     client_id: str,
     redirect_host: str,
 ) -> str:
+    # Every box starts unchecked, write scopes included (ADR 017). Reads come first.
     boxes = []
-    for scope in scopes:
-        domain = SCOPE_TO_DOMAIN.get(scope)
-        if domain is None:
-            continue
-        label = html.escape(domain)
+    ordered = [s for s in scopes if s in SCOPE_TO_DOMAIN] + [
+        s for s in scopes if s in WRITE_SCOPE_TO_DOMAIN
+    ]
+    for scope in dict.fromkeys(ordered):
+        if scope in SCOPE_TO_DOMAIN:
+            label = f"{html.escape(SCOPE_TO_DOMAIN[scope])}: ler"
+        else:
+            label = f"{html.escape(WRITE_SCOPE_TO_DOMAIN[scope])}: gravar (exige ler)"
         value = html.escape(scope)
         boxes.append(
             f'<label><input type="checkbox" name="scope" value="{value}"> {label}</label>'
@@ -153,7 +157,7 @@ def consent_page(
   <h1>Conceder acesso</h1>
   <p>Cliente: {client_esc}</p>
   <p>Retorno: {host_esc}</p>
-  <p>Marque os domínios que este cliente pode ler. Nada é concedido por padrão.</p>
+  <p>Marque os domínios que este cliente pode ler e, se quiser, gravar. Nada é concedido por padrão.</p>
   <form method="post" action="{action_esc}">
     <input type="hidden" name="csrf" value="{csrf_esc}">
     {fields}

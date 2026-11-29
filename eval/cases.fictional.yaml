@@ -9,6 +9,10 @@
 #   expected_status   review_status every expected record must carry
 #   forbid_types   event types that must not appear in the results
 #   gating         false = informational only (does not fail the run)
+#   add_entry      write case (ADR 017): the record is added first, on a temporary
+#                  copy of the fictional records, and becomes the expected id.
+#                  `attachment: pdf|png` stages a fictional original (ADR 018).
+#   expected_has_original   every expected record must report an original
 
 cases:
   # --- Encounters -----------------------------------------------------------
@@ -190,3 +194,48 @@ cases:
     review_status: pending
     expected_ids: [fu-2026-05-allergy, exam-2026-06-ultrasound]
     expected_status: pending
+
+  # --- Writes (ADR 017, ADR 018): added through the writer, then searched ----
+  - id: write-added-stays-pending
+    category: writes
+    question: (after add_entry) What did the physiotherapist prescribe?
+    add_entry:
+      domain: health
+      event_type: prescription
+      date: 2023-09-14
+      title: "Prescription: kinesiology tape (fictional)"
+      body: Fictional physiotherapist prescribed kinesiology tape for two weeks.
+      source: fictional photo of prescription
+    query: kinesiology
+    expected_status: pending
+
+  - id: write-with-original
+    category: writes
+    question: (after add_entry with an upload) Do I have the original of the spirometry report?
+    add_entry:
+      domain: health
+      event_type: exam
+      date: 2023-09
+      title: "Exam: spirometry report (fictional)"
+      body: Fictional spirometry within the reference range.
+      source: fictional PDF report
+      attachment: pdf
+    query: spirometry
+    expected_status: pending
+    expected_has_original: true
+
+  - id: write-training-rule-with-photo
+    category: writes
+    question: (after add_entry with a photo) What is the rest rule between sets?
+    add_entry:
+      domain: training
+      event_type: rule
+      date: 2023
+      title: "Rule: rest ninety seconds between sets (fictional)"
+      body: Fictional coach rule. Rest ninety seconds between heavy sets.
+      source: fictional photo of whiteboard
+      attachment: png
+    query: ninety seconds
+    scope: [training]
+    expected_status: pending
+    expected_has_original: true

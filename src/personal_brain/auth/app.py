@@ -14,7 +14,11 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import AnyHttpUrl
 from starlette.types import ASGIApp
 
+from personal_brain.attachment_routes import register_attachment_routes
+from personal_brain.refresh import IndexRefresher
 from personal_brain.server import create_server
+from personal_brain.uploads import UploadStore
+from personal_brain.writes import Writer
 
 from .config import AuthConfig
 from .github import GitHubIdentity, HttpxGitHubIdentity
@@ -52,6 +56,10 @@ def build_authenticated_server(
     config: AuthConfig,
     allowed_domains: Iterable[str] | None = None,
     github: GitHubIdentity | None = None,
+    *,
+    refresher: IndexRefresher | None = None,
+    writer: Writer | None = None,
+    uploads: UploadStore | None = None,
 ) -> tuple[MCPServer, BrainOAuthProvider]:
     provider = build_provider(config, github)
     server = create_server(
@@ -59,8 +67,14 @@ def build_authenticated_server(
         allowed_domains,
         auth_settings=build_auth_settings(config),
         auth_provider=provider,
+        refresher=refresher,
+        writer=writer,
+        uploads=uploads if writer is not None else None,
+        public_url=config.public_url,
     )
     register_auth_pages(server, provider)
+    if writer is not None and uploads is not None:
+        register_attachment_routes(server, uploads, writer.root)
     return server, provider
 
 

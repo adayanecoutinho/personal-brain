@@ -1,6 +1,6 @@
 # 018. Original files: upload and download links
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 - **Amends:** [ADR 017](017-writes-from-chat.md) (`add_entry` gains `attachments`)
 - **Builds on:** [ADR 002](002-git-repository-as-source-of-truth.md) (one commit per change), [ADR 012](012-invalid-records-degrade-gracefully.md) (error codes), [ADR 015](015-oauth-with-github-login.md) (scopes and token hashing)

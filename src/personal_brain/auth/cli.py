@@ -1,4 +1,4 @@
-"""CLI: create a pre-registered client and the panic-button revocation."""
+"""CLI: create a pre-registered client, change its scopes, and the panic-button revocation."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .scopes import ALL_SCOPES
+from .scopes import ALL_SCOPES, READ_SCOPES, write_scope_without_read
 from .security import digest, new_token
 from .store import AuthStore
 
@@ -20,16 +20,52 @@ def add_auth_parser(sub: argparse._SubParsersAction) -> None:
     create.add_argument("--redirect-uri", required=True)
     create.add_argument(
         "--max-scopes",
-        default=",".join(ALL_SCOPES),
-        help="comma-separated scopes this client may request",
+        default=",".join(READ_SCOPES),
+        help="comma-separated scopes this client may request (default: read scopes only)",
     )
+
+    set_scopes = auth_sub.add_parser(
+        "set-scopes", help="change the maximum scopes of an existing client (no new secret)"
+    )
+    set_scopes.add_argument("--auth-db", type=Path, required=True)
+    set_scopes.add_argument("--client-id", required=True)
+    set_scopes.add_argument("--max-scopes", required=True, help="comma-separated scopes")
 
     revoke = auth_sub.add_parser("revoke-all", help="sign out every client (panic button)")
     revoke.add_argument("--auth-db", type=Path, required=True)
 
 
+def _parse_scopes(raw: str) -> tuple[list[str], str | None]:
+    scopes = list(dict.fromkeys(s.strip() for s in raw.split(",") if s.strip()))
+    unknown = [s for s in scopes if s not in ALL_SCOPES]
+    if unknown:
+        return scopes, f"unknown scope(s): {', '.join(unknown)}"
+    orphan = write_scope_without_read(scopes)
+    if orphan:
+        return scopes, f"write scope(s) need the matching read scope: {', '.join(orphan)}"
+    if not scopes:
+        return scopes, "at least one scope is required"
+    return scopes, None
+
+
+def _set_scopes(args: argparse.Namespace) -> int:
+    """Prints only "ok": nothing about the client, and no secret is created."""
+    scopes, error = _parse_scopes(args.max_scopes)
+    if error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if not AuthStore(args.auth_db).set_client_scopes(args.client_id, scopes):
+        print("error: client not found", file=sys.stderr)
+        return 1
+    print("ok")
+    return 0
+
+
 def run_auth_command(args: argparse.Namespace, environ: dict[str, str] | None = None) -> int:
     import os
+
+    if args.auth_command == "set-scopes":
+        return _set_scopes(args)
 
     env = os.environ if environ is None else environ
     pepper = (env.get("TOKEN_PEPPER") or "").strip()
@@ -39,10 +75,9 @@ def run_auth_command(args: argparse.Namespace, environ: dict[str, str] | None = 
 
     store = AuthStore(args.auth_db)
     if args.auth_command == "create-client":
-        scopes = [s.strip() for s in args.max_scopes.split(",") if s.strip()]
-        unknown = [s for s in scopes if s not in ALL_SCOPES]
-        if unknown:
-            print(f"error: unknown scope(s): {', '.join(unknown)}", file=sys.stderr)
+        scopes, error = _parse_scopes(args.max_scopes)
+        if error:
+            print(f"error: {error}", file=sys.stderr)
             return 1
         client_id = new_token()
         secret = new_token()

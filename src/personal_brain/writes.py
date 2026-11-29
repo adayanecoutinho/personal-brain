@@ -1,0 +1,419 @@
+"""Writes from chat: `add_entry` and `confirm_entry` (docs/adr/017-writes-from-chat.md).
+
+The model only fills fields. The server validates them, makes the id and the
+path, serializes the front matter, checks the result with the reader's own
+validation, creates the file without overwriting, and commits it. If the commit
+fails, the change is undone. Originals staged through an upload link land in the
+same commit as their record (docs/adr/018-attachments.md).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import shutil
+import string
+import unicodedata
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from datetime import date as calendar_date
+from pathlib import Path
+
+import yaml
+
+from . import events
+from .filetypes import EXTENSIONS
+from .gitrepo import GitError, GitRepo
+from .records import (
+    ATTACHMENTS_FOLDER,
+    DATE_PATTERN,
+    DOMAIN_EVENT_TYPES,
+    ID_PATTERN,
+    Record,
+    RecordError,
+    check_attachments,
+    parse_record,
+    validate_records,
+)
+from .refresh import IndexRefresher
+from .uploads import StagedUpload, UploadStore
+
+TITLE_MAX_CHARS = 120
+BODY_MAX_BYTES = 20 * 1024
+SOURCE_MAX_CHARS = 200
+MAX_ATTACHMENTS = 5
+SLUG_MAX_CHARS = 40
+ID_RANDOM_CHARS = 4
+ATTACHMENT_RANDOM_CHARS = 8
+_RANDOM_ALPHABET = string.ascii_lowercase + string.digits
+
+# The folder of each event type inside its domain.
+EVENT_TYPE_FOLDERS: dict[str, str] = {
+    "encounter": "encounters",
+    "exam": "exams",
+    "prescription": "prescriptions",
+    "medication_use": "medications",
+    "follow_up": "follow-ups",
+    "methodology": "methodology",
+    "rule": "rules",
+    "restriction": "restrictions",
+}
+
+_STATUS_LINE = re.compile(r"""^review_status:\s*(['"]?)(pending|confirmed)\1\s*$""")
+
+# Error codes, safe to return and to log
+INSUFFICIENT_SCOPE = "insufficient_scope"
+NOT_FOUND = "not_found"
+COMMIT_FAILED = "commit_failed"
+
+
+class WriteError(ValueError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _random(n: int) -> str:
+    return "".join(secrets.choice(_RANDOM_ALPHABET) for _ in range(n))
+
+
+def slugify(title: str) -> str:
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    slug = slug[:SLUG_MAX_CHARS].rstrip("-")
+    return slug or "entry"
+
+
+def new_record_id(date: str, title: str) -> str:
+    return f"{date}-{slugify(title)}-{_random(ID_RANDOM_CHARS)}"
+
+
+def record_path(domain: str, event_type: str, record_id: str) -> str:
+    return f"{domain}/{EVENT_TYPE_FOLDERS[event_type]}/{record_id}.md"
+
+
+def _has_control(text: str, allowed: str = "") -> bool:
+    return any(unicodedata.category(ch) == "Cc" and ch not in allowed for ch in text)
+
+
+def _one_line(text: str) -> bool:
+    return len(text.splitlines()) == 1 and not _has_control(text)
+
+
+def _valid_calendar_date(value: str) -> bool:
+    if not DATE_PATTERN.match(value):
+        return False
+    parts = [int(p) for p in value.split("-")]
+    try:
+        calendar_date(parts[0], parts[1] if len(parts) > 1 else 1, parts[2] if len(parts) > 2 else 1)
+    except ValueError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class EntryInput:
+    domain: str
+    event_type: str
+    date: str
+    title: str
+    body: str
+    source: str
+    attachments: tuple[str, ...] = ()
+
+
+def validate_input(
+    domain: str,
+    event_type: str,
+    date: str,
+    title: str,
+    body: str,
+    source: str,
+    attachments: Iterable[str] | None = None,
+) -> EntryInput:
+    """Every field is checked. Nothing is filled in or guessed: an unknown date is refused."""
+    if not isinstance(domain, str) or domain not in DOMAIN_EVENT_TYPES:
+        raise WriteError("unknown_domain")
+    if not isinstance(event_type, str) or event_type not in DOMAIN_EVENT_TYPES[domain]:
+        raise WriteError("unknown_event_type")
+    if not isinstance(date, str) or not _valid_calendar_date(date.strip()):
+        raise WriteError("invalid_date")
+    if not isinstance(title, str):
+        raise WriteError("invalid_title")
+    title = title.strip()
+    if not title or len(title) > TITLE_MAX_CHARS or not _one_line(title):
+        raise WriteError("invalid_title")
+    if not isinstance(body, str):
+        raise WriteError("invalid_body")
+    body = body.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not body or _has_control(body, "\n\t"):
+        raise WriteError("invalid_body")
+    if len(body.encode("utf-8")) > BODY_MAX_BYTES:
+        raise WriteError("body_too_large")
+    if not isinstance(source, str):
+        raise WriteError("invalid_source")
+    source = source.strip()
+    if not source or len(source) > SOURCE_MAX_CHARS or not _one_line(source):
+        raise WriteError("invalid_source")
+    items = tuple(attachments or ())
+    if len(items) > MAX_ATTACHMENTS:
+        raise WriteError("too_many_attachments")
+    if any(not isinstance(item, str) or not item for item in items) or len(set(items)) != len(items):
+        raise WriteError("upload_not_received")
+    return EntryInput(domain, event_type, date.strip(), title, body, source, items)
+
+
+def render_record(meta: dict, body: str) -> str:
+    """Front matter from a YAML serializer, never from string concatenation."""
+    front = yaml.safe_dump(
+        meta, sort_keys=False, allow_unicode=True, default_flow_style=False, width=1_000_000
+    )
+    return f"---\n{front}---\n{body}\n"
+
+
+def _attachment_links(names: Iterable[str]) -> str:
+    return "\n".join(f"[[../{ATTACHMENTS_FOLDER}/{name}]]" for name in names)
+
+
+def _utc_now() -> str:
+    return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Writer:
+    """The single writer of the data repository (only `brain-public` runs one)."""
+
+    def __init__(
+        self,
+        root: Path,
+        refresher: IndexRefresher,
+        *,
+        repo: GitRepo | None = None,
+        uploads: UploadStore | None = None,
+        now: Callable[[], str] = _utc_now,
+    ) -> None:
+        self.root = Path(root)
+        self.refresher = refresher
+        self.repo = repo or GitRepo(self.root)
+        self.uploads = uploads
+        self.now = now
+
+    # --- add_entry ----------------------------------------------------------
+
+    def add_entry(
+        self,
+        *,
+        domain: str,
+        event_type: str,
+        date: str,
+        title: str,
+        body: str,
+        source: str,
+        attachments: Iterable[str] | None = None,
+        write_domains: Iterable[str],
+        subject: str,
+    ) -> dict:
+        try:
+            entry = validate_input(domain, event_type, date, title, body, source, attachments)
+            if entry.domain not in set(write_domains):
+                raise WriteError(INSUFFICIENT_SCOPE)
+            with self.repo.write_lock():
+                result = self._add_locked(entry, subject)
+        except WriteError as exc:
+            events.event(events.ENTRY_REJECTED, exc.code)
+            return {"error": exc.code}
+        except GitError:
+            events.event(events.ENTRY_REJECTED, COMMIT_FAILED)
+            return {"error": COMMIT_FAILED}
+        events.event(events.ENTRY_ADDED, "ok", result["id"])
+        return result
+
+    def _resolve_uploads(self, entry: EntryInput, subject: str) -> list[StagedUpload]:
+        if not entry.attachments:
+            return []
+        if self.uploads is None:
+            raise WriteError("upload_not_received")
+        self.uploads.purge()
+        staged: list[StagedUpload] = []
+        for upload_id in entry.attachments:
+            found = self.uploads.staged(upload_id, entry.domain, subject)
+            if isinstance(found, str):
+                raise WriteError(found)
+            if found.media_type not in EXTENSIONS:
+                raise WriteError("unsupported_type")
+            staged.append(found)
+        return staged
+
+    def _add_locked(self, entry: EntryInput, subject: str) -> dict:
+        staged = self._resolve_uploads(entry, subject)
+        existing_ids = {r.id for r in validate_records(self.root)[0]}
+        for _ in range(5):
+            record_id = new_record_id(entry.date, entry.title)
+            rel = record_path(entry.domain, entry.event_type, record_id)
+            if record_id not in existing_ids and not (self.root / rel).exists():
+                break
+        else:
+            raise WriteError("id_collision")
+        if not ID_PATTERN.match(record_id):
+            raise WriteError("invalid_title")
+
+        names = [
+            f"{entry.date}-{_random(ATTACHMENT_RANDOM_CHARS)}.{EXTENSIONS[item.media_type]}"
+            for item in staged
+        ]
+        body = entry.body
+        if names:
+            body = f"{body}\n\n{_attachment_links(names)}"
+        meta: dict = {
+            "id": record_id,
+            "event_type": entry.event_type,
+            "date": entry.date,
+            "review_status": "pending",  # always set by the server (ADR 005)
+            "title": entry.title,
+            "origin": entry.source,
+        }
+        if names:
+            meta["attachments"] = names
+        text = render_record(meta, body)
+        self._check_like_reader(text, rel, record_id, entry, body)
+
+        created: list[Path] = []
+        rel_paths = [f"{entry.domain}/{ATTACHMENTS_FOLDER}/{name}" for name in names] + [rel]
+        try:
+            for item, rel_attachment in zip(staged, rel_paths, strict=False):
+                target = self.root / rel_attachment
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with item.path.open("rb") as src, open(target, "xb") as dst:  # create-only
+                    created.append(target)
+                    shutil.copyfileobj(src, dst)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "x", encoding="utf-8", newline="\n") as handle:  # create-only
+                created.append(target)
+                handle.write(text)
+            parsed = parse_record(target.read_text(encoding="utf-8"), rel)
+            if check_attachments(self.root, parsed)[1]:
+                raise WriteError("invalid_attachment")
+            self.repo.commit(rel_paths, f"add {record_id}")
+        except (WriteError, GitError, OSError, RecordError) as exc:
+            self.repo.unstage(rel_paths)
+            for path in created:
+                path.unlink(missing_ok=True)
+                try:
+                    path.parent.rmdir()  # only if this write left it empty
+                except OSError:
+                    pass
+            if isinstance(exc, WriteError):
+                raise
+            raise WriteError(COMMIT_FAILED) from exc
+
+        if staged and self.uploads is not None:
+            self.uploads.mark_claimed([item.upload_id for item in staged])
+        self.refresher.rebuild()
+        return {
+            "id": record_id,
+            "review_status": "pending",
+            "source": rel,
+            "attachments": names,
+        }
+
+    @staticmethod
+    def _check_like_reader(text: str, rel: str, record_id: str, entry: EntryInput, body: str) -> None:
+        """A record the reader would reject, or read differently, is never written."""
+        try:
+            parsed = parse_record(text, rel)
+        except RecordError as exc:
+            raise WriteError("invalid_record") from exc
+        if (
+            parsed.id != record_id
+            or parsed.review_status != "pending"
+            or parsed.title != entry.title
+            or parsed.date != entry.date
+            or parsed.event_type != entry.event_type
+            or parsed.body != body
+        ):
+            raise WriteError("invalid_record")
+
+    # --- confirm_entry ------------------------------------------------------
+
+    def confirm_entry(
+        self,
+        record_id: str,
+        *,
+        read_domains: Iterable[str],
+        write_domains: Iterable[str],
+    ) -> dict:
+        try:
+            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+                raise WriteError(NOT_FOUND)
+            with self.repo.write_lock():
+                result = self._confirm_locked(record_id, set(read_domains), set(write_domains))
+        except WriteError as exc:
+            events.event(events.ENTRY_REJECTED, exc.code, record_id if isinstance(record_id, str) else None)
+            return {"error": exc.code}
+        except GitError:
+            events.event(events.ENTRY_REJECTED, COMMIT_FAILED, record_id)
+            return {"error": COMMIT_FAILED}
+        events.event(events.ENTRY_CONFIRMED, "ok" if result["changed"] else "noop", record_id)
+        return result
+
+    def _find(self, record_id: str) -> Record | None:
+        for record in validate_records(self.root)[0]:
+            if record.id == record_id:
+                return record
+        return None
+
+    def _confirm_locked(self, record_id: str, read_domains: set[str], write_domains: set[str]) -> dict:
+        record = self._find(record_id)
+        if record is None or record.domain not in read_domains:
+            raise WriteError(NOT_FOUND)  # same answer as "outside your scope"
+        if record.domain not in write_domains:
+            raise WriteError(INSUFFICIENT_SCOPE)
+        if record.review_status == "confirmed":
+            return {"id": record_id, "review_status": "confirmed", "changed": False}
+
+        path = self.root / record.source
+        original = path.read_bytes()
+        new_text = confirmed_text(original.decode("utf-8"), self.now())
+        before = parse_record(original.decode("utf-8"), record.source)
+        try:
+            after = parse_record(new_text, record.source)
+        except RecordError as exc:
+            raise WriteError("invalid_record") from exc
+        if after.review_status != "confirmed" or after.body != before.body or after.title != before.title:
+            raise WriteError("invalid_record")
+
+        tmp = path.with_name(f".{path.name}.confirm")
+        try:
+            tmp.write_bytes(new_text.encode("utf-8"))
+            os.replace(tmp, path)
+            self.repo.commit([record.source], f"confirm {record_id}")
+        except (GitError, OSError) as exc:
+            tmp.unlink(missing_ok=True)
+            path.write_bytes(original)
+            self.repo.unstage([record.source])
+            raise WriteError(COMMIT_FAILED) from exc
+        self.refresher.rebuild()
+        return {"id": record_id, "review_status": "confirmed", "changed": True}
+
+
+def confirmed_text(text: str, confirmed_at: str) -> str:
+    """Change only `review_status: pending` and add `confirmed_at`. The body is untouched."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        raise WriteError("unsupported_format")
+    end = next((i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+    if end is None:
+        raise WriteError("unsupported_format")
+    matches = [i for i in range(1, end) if _STATUS_LINE.match(lines[i].rstrip("\r\n"))]
+    if len(matches) != 1 or any(lines[i].startswith("confirmed_at:") for i in range(1, end)):
+        raise WriteError("unsupported_format")
+    index = matches[0]
+    newline = "\r\n" if lines[index].endswith("\r\n") else "\n"
+    stamp = yaml.safe_dump({"confirmed_at": confirmed_at}, default_flow_style=False).strip()
+    lines[index] = f"review_status: confirmed{newline}"
+    lines.insert(index + 1, f"{stamp}{newline}")
+    return "".join(lines)

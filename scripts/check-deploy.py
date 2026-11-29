@@ -5,6 +5,9 @@ Stages:
   private-only  Stage A. No Brain service (brain-*) may have proxy labels.
   public        Default. brain-public needs proxy labels and --auth; brain-private
                 must not have proxy labels.
+
+In both stages, brain-private must not run with --writable and must mount the
+records read-only (docs/adr/017-writes-from-chat.md: only brain-public writes).
 """
 
 from __future__ import annotations
@@ -57,6 +60,28 @@ def _has_proxy_labels(service: dict) -> bool:
     return any(hint in text for hint in PROXY_HINTS)
 
 
+def _records_mount_is_read_only(service: dict) -> bool:
+    for volume in service.get("volumes") or []:
+        if isinstance(volume, dict):
+            if volume.get("target") == "/data/records":
+                return bool(volume.get("read_only"))
+            continue
+        parts = str(volume).split(":")
+        if len(parts) >= 2 and parts[1] == "/data/records":
+            return len(parts) >= 3 and "ro" in parts[2].split(",")
+    return True  # no records mount at all: nothing to write to
+
+
+def check_private_stays_read_only(compose: dict) -> list[str]:
+    service = (compose.get("services") or {}).get(PRIVATE_SERVICE) or {}
+    errors: list[str] = []
+    if "--writable" in _command(service):
+        errors.append(f"{PRIVATE_SERVICE} must not run with --writable")
+    if not _records_mount_is_read_only(service):
+        errors.append(f"{PRIVATE_SERVICE} must mount /data/records read-only (:ro)")
+    return errors
+
+
 def check_private_only(compose: dict) -> list[str]:
     services = compose.get("services") or {}
     errors: list[str] = []
@@ -65,7 +90,7 @@ def check_private_only(compose: dict) -> list[str]:
     for name, service in services.items():
         if name.startswith(BRAIN_PREFIX) and _has_proxy_labels(service or {}):
             errors.append(f"{name} must not have proxy labels in stage private-only")
-    return errors
+    return errors + check_private_stays_read_only(compose)
 
 
 def check(compose: dict, stage: str = "public") -> list[str]:
@@ -88,7 +113,7 @@ def check(compose: dict, stage: str = "public") -> list[str]:
             errors.append(f"{PUBLIC_SERVICE} must run with --auth")
         if not _has_proxy_labels(public):
             errors.append(f"{PUBLIC_SERVICE} must have proxy labels")
-    return errors
+    return errors + check_private_stays_read_only(compose)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -18,16 +18,18 @@ def _report(records: Path, show_paths: bool) -> int:
     """Print a validation summary. Returns the number of invalid records.
 
     By default only fixed error codes and counts are printed: file names can be
-    sensitive and this output may end up in server logs (ADR 007).
+    sensitive and this output may end up in server logs (ADR 007). Non-fatal codes
+    (`invalid_attachment`, ADR 018) are listed but do not count as invalid records.
     """
     valid, errors = validate_records(records)
-    print(f"valid: {len(valid)}  invalid: {len(errors)}", file=sys.stderr)
+    fatal = [error for error in errors if error.fatal]
+    print(f"valid: {len(valid)}  invalid: {len(fatal)}", file=sys.stderr)
     for code, count in sorted(Counter(e.code for e in errors).items()):
         print(f"  {code}: {count}", file=sys.stderr)
     if show_paths:
         for error in errors:
             print(f"  - {error}", file=sys.stderr)
-    return len(errors)
+    return len(fatal)
 
 
 def _build(records: Path, db: Path, show_paths: bool = False) -> int:
@@ -81,6 +83,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     serve.add_argument("--auth-db", type=Path, help="SQLite file for tokens and clients")
     serve.add_argument("--public-url", help="public issuer and resource base URL, no trailing slash")
+    serve.add_argument(
+        "--writable",
+        action="store_true",
+        help="register the write tools; --records must be a writable Git repository (ADR 017)",
+    )
+    serve.add_argument(
+        "--uploads",
+        type=Path,
+        help="staging folder for originals, outside the repository; required with --writable --auth",
+    )
+
+    migrate = sub.add_parser(
+        "migrate-attachments", help="fill 'attachments' from the Obsidian links (one commit)"
+    )
+    migrate.add_argument("--records", type=Path, required=True)
+    migrate.add_argument("--dry-run", action="store_true", help="print counts only, change nothing")
 
     find = sub.add_parser("search", help="search the index and print JSON")
     find.add_argument("--db", type=Path, required=True)
@@ -119,7 +137,16 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_auth_command(args)
 
+    if args.command == "migrate-attachments":
+        return _migrate(args.records, args.dry_run)
+
     if args.command == "serve":
+        if args.writable and args.records is None:
+            print("error: --writable requires --records", file=sys.stderr)
+            return 1
+        if args.writable and args.auth and args.uploads is None:
+            print("error: --writable with --auth requires --uploads", file=sys.stderr)
+            return 1
         if args.records is not None and _build(args.records, args.db) != 0:
             # Keep serving the last good index rather than going down (ADR 012).
             if not args.db.exists():
@@ -131,11 +158,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
 
+        refresher, writer = _write_side(args)
         if args.auth:
-            return _serve_public(args, domains)
+            return _serve_public(args, domains, refresher, writer)
         from .server import create_server
 
-        server = create_server(args.db, domains)
+        server = create_server(args.db, domains, refresher=refresher, writer=writer)
         if args.transport == "http":
             server.run("streamable-http", host=args.host, port=args.port)
         else:
@@ -145,13 +173,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval":
         import tempfile
 
-        from .evaluation import evaluate, is_passing, load_cases, to_markdown
+        from .evaluation import (
+            apply_write_cases,
+            evaluate,
+            is_passing,
+            load_cases,
+            to_markdown,
+        )
 
+        cases = load_cases(args.cases)
         with tempfile.TemporaryDirectory() as tmp:
+            records = args.records
+            if any("add_entry" in case for case in cases):
+                # Write cases run on a temporary copy, never on the given folder (ADR 017).
+                records = apply_write_cases(args.records, cases, Path(tmp))
             db = Path(tmp) / "eval.db"
-            if _build(args.records, db) != 0:
+            if _build(records, db) != 0:
                 return 1
-            report = evaluate(db, load_cases(args.cases))
+            report = evaluate(db, cases)
         summary = to_markdown(report)
         print(summary)
         # Failures list case ids and reason codes only, never queries or record content.
@@ -188,7 +227,42 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _serve_public(args: argparse.Namespace, domains: list[str] | None) -> int:
+def _migrate(records: Path, dry_run: bool) -> int:
+    """Counts only: names are never printed (ADR 012, ADR 018)."""
+    from .gitrepo import GitError
+    from .migrate import plan_migration, run_migration
+
+    if dry_run:
+        counts = plan_migration(records).counts()
+    else:
+        try:
+            counts = run_migration(records)
+        except (GitError, OSError, ValueError):
+            print("MIGRATION_FAILED: nothing changed", file=sys.stderr)
+            return 1
+    for name, value in counts.items():
+        print(f"{name}: {value}")
+    return 0
+
+
+def _write_side(args: argparse.Namespace):
+    """The index refresher (both services) and, with --writable, the writer."""
+    if args.records is None:
+        return None, None
+    from .refresh import IndexRefresher
+
+    refresher = IndexRefresher(args.records, args.db)
+    refresher.mark_indexed()
+    if not args.writable:
+        return refresher, None
+    from .events import configure_event_logging
+    from .writes import Writer
+
+    configure_event_logging()
+    return refresher, Writer(args.records, refresher)
+
+
+def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher=None, writer=None) -> int:
     from .auth.app import build_authenticated_server, wrap_app
     from .auth.config import load_auth_config, missing_auth_settings
     from .auth.logging import configure_auth_logging
@@ -201,7 +275,16 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None) -> int:
         print("error: --auth is missing: " + ", ".join(missing), file=sys.stderr)
         return 1
     config = load_auth_config(public_url=args.public_url, auth_db=args.auth_db)
-    server, _provider = build_authenticated_server(args.db, config, domains)
+    uploads = None
+    if writer is not None:
+        from .uploads import UploadStore
+
+        uploads = UploadStore(args.uploads, config.token_pepper)
+        uploads.purge()
+        writer.uploads = uploads
+    server, _provider = build_authenticated_server(
+        args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads
+    )
     app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper)
     import uvicorn
 

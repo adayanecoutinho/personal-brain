@@ -63,6 +63,10 @@ one-time `chown 10001` / `chmod 700`:
 
 If the process cannot write `auth.db`, check the owner of `/data/auth` first.
 
+The same applies to `/data/uploads` (originals waiting for `add_entry`, ADR 018):
+the image creates it with owner 10001 and mode 700, and a new named volume
+inherits that. Mount it only on `brain-public`.
+
 ## 4. Create the Claude client
 
 On the server, with `TOKEN_PEPPER` already in the environment:
@@ -78,14 +82,74 @@ The command prints the client id and the client secret once. Put both in the
 Claude connector's advanced settings. The server stores only a digest of the
 secret.
 
-## 5. Opening the route
+## 5. Writes from chat (ADR 017, ADR 018)
+
+Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
+mounts the data repository read-write at `/data/records`, and gets the
+`/data/uploads` volume. `brain-private` keeps the repository `:ro`, without
+`--writable` and without `/data/uploads`. `scripts/check-deploy.py` fails if
+`brain-private` runs with `--writable` or mounts the records read-write.
+
+### One-time ownership change of the data repository
+
+The process runs as uid 10001 and commits with the `git` CLI, so the data
+repository (its `.git` folder included) must belong to uid 10001. Before
+changing anything, write down:
+
+- the current owner of the repository folder and its `HEAD`;
+- every other reader of the repository (the backup, other scripts) and the
+  user each one runs as.
+
+Then, on the host:
+
+```
+chown -R 10001 <data repository>
+```
+
+A reader that runs as another user may now get `fatal: detected dubious
+ownership` from its own `git`. Do not silence that with a global
+`safe.directory = *`. Stop, and decide per reader (for example a
+`safe.directory` entry for that one path in that user's config).
+
+The server ignores global and system git configuration and hooks. It commits
+with the author `Personal Brain <brain@localhost>` and the message
+`add <id>` or `confirm <id>`. Both services re-read `HEAD` at most every 30
+seconds, so commits from Obsidian or from the other service show up without a
+restart.
+
+### Granting the write scopes
+
+Existing clients keep their scopes. To let the Claude client write, change its
+maximum scopes without creating a new secret:
+
+```
+personal-brain auth set-scopes \
+  --auth-db /data/auth/auth.db \
+  --client-id <client id> \
+  --max-scopes brain:health:read,brain:health:write,brain:training:read,brain:training:write
+```
+
+It prints only `ok`. Every write scope needs the read scope of the same domain.
+Then reconnect the connector in Claude. The consent page lists the write
+scopes unchecked; check only the ones you want. `--domains` still caps
+everything.
+
+### Migrating existing originals
+
+`personal-brain migrate-attachments --records /data/records --dry-run` prints
+four counts and no names: records that would change, files linked, files no
+record links to, and links to missing files. Without `--dry-run` it fills the
+`attachments` field from the Obsidian links in one commit and changes only the
+front matter.
+
+## 6. Opening the route
 
 A later, separate change applies the public service and opens the proxy route.
 That step is outside this document and happens only after a security review
 and an explicit approval. `personal-brain auth revoke-all` signs every client
 out without deleting the pre-registered client.
 
-## 6. Rate limit
+## 7. Rate limit
 
 The public process applies a simple in-process limit of 60 requests per minute,
 per client address, on `/authorize`, `/token` and `/oauth/github/callback`.

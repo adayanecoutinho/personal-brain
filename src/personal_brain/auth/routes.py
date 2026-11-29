@@ -19,7 +19,7 @@ from .pages import (
     safe_form_action_origin,
 )
 from .provider import BrainOAuthProvider
-from .scopes import SCOPE_TO_DOMAIN
+from .scopes import is_known_scope
 from .security import new_id
 
 
@@ -92,7 +92,7 @@ def register_auth_pages(server, provider: BrainOAuthProvider) -> None:
         granted: list[str] = []
         for raw in form.getlist("scope"):
             scope = str(raw)
-            if scope in requested and scope in SCOPE_TO_DOMAIN:
+            if scope in requested and is_known_scope(scope):
                 granted.append(scope)
         granted = list(dict.fromkeys(granted))
         if not granted:

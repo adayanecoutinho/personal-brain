@@ -211,6 +211,18 @@ class AuthStore:
 
         self._run(work)
 
+    def set_client_scopes(self, client_id: str, max_scopes: list[str]) -> bool:
+        """Change a client's maximum scopes. The secret is not touched (ADR 017)."""
+
+        def work(conn: sqlite3.Connection) -> bool:
+            cursor = conn.execute(
+                "UPDATE clients SET max_scopes = ? WHERE client_id = ?",
+                (json.dumps(max_scopes), client_id),
+            )
+            return cursor.rowcount == 1
+
+        return self._run(work)
+
     def get_client(self, client_id: str) -> ClientRow | None:
         def work(conn: sqlite3.Connection) -> ClientRow | None:
             row = conn.execute("SELECT * FROM clients WHERE client_id = ?", (client_id,)).fetchone()

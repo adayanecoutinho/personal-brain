@@ -51,11 +51,18 @@ def test_a_second_visit_to_a_link_that_received_a_file_says_so(tmp_path):
     assert "form-action 'self'" in again.headers["content-security-policy"]
 
 
-def test_a_link_that_never_received_a_file_still_says_expired(tmp_path):
+def test_a_failed_attempt_frees_the_link_and_the_page_still_opens(tmp_path):
     http, path = _link(tmp_path)
     assert http.post(path, content=b"", headers={"content-type": "text/plain"}).status_code == 400
     again = http.get(path)
-    assert again.status_code == 410
-    assert "Este link expirou ou já foi usado." in again.text
-    assert "já recebeu" not in again.text
+    assert again.status_code == 200 and 'type="file"' in again.text
     assert http.get("/upload/not-a-real-token").status_code == 410
+
+
+def test_the_page_tells_the_user_to_tap_once_and_wait(tmp_path):
+    http, path = _link(tmp_path)
+    text = http.get(path).text
+    button = text.index('<button type="submit">Enviar</button>')
+    note = "Fotos grandes podem levar alguns segundos. Toque em Enviar só uma vez e espere."
+    assert text.index(note) > button  # below the button
+    assert "<script" not in text

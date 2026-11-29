@@ -77,9 +77,9 @@ def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Pa
         upload_ids = []
         if kind:
             token, upload_id = uploads.create_upload(spec["domain"], EVAL_SUBJECT)
-            uploads.claim_link(token)
-            uploads.incoming_path(upload_id).write_bytes(FICTIONAL_FILES[kind])
-            uploads.stage(upload_id, "application/pdf" if kind == "pdf" else "image/png")
+            attempt = uploads.begin_upload(token)
+            uploads.incoming_path(attempt).write_bytes(FICTIONAL_FILES[kind])
+            uploads.stage(attempt, "application/pdf" if kind == "pdf" else "image/png")
             upload_ids.append(upload_id)
         result = writer.add_entry(
             **spec, attachments=upload_ids, write_domains=sorted(DOMAINS), subject=EVAL_SUBJECT

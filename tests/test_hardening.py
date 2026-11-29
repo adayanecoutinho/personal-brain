@@ -84,9 +84,9 @@ def _upload(http, url, data=PDF):
 def _staged(store, domain="health", subject=SUBJECT):
     created = store.create_upload(domain, subject)
     token, upload_id = created
-    store.claim_link(token)
-    store.incoming_path(upload_id).write_bytes(PDF)
-    store.stage(upload_id, "application/pdf")
+    attempt = store.begin_upload(token)
+    store.incoming_path(attempt).write_bytes(PDF)
+    store.stage(attempt, "application/pdf")
     return upload_id
 
 

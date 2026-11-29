@@ -25,6 +25,10 @@ LINK_TTL_SECONDS = 10 * 60
 CLAIM_TTL_SECONDS = 30 * 60
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_PENDING_LINKS = 5
+# A link is "free", "receiving" (a POST is streaming a file) or "used" (the file arrived whole).
+# A receiving link that is older than this was abandoned and is free again.
+RECEIVING_STALE_SECONDS = 2 * 60
+MAX_ATTEMPTS = 3
 MAX_STAGING_BYTES = 200 * 1024 * 1024
 
 SCHEMA = """
@@ -38,7 +42,10 @@ CREATE TABLE IF NOT EXISTS upload_links (
     used INTEGER NOT NULL DEFAULT 0,
     received_at INTEGER,
     media_type TEXT,
-    claimed INTEGER NOT NULL DEFAULT 0
+    claimed INTEGER NOT NULL DEFAULT 0,
+    receiving_since INTEGER,
+    attempt_id TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS download_links (
     token_digest TEXT PRIMARY KEY,
@@ -51,6 +58,7 @@ CREATE TABLE IF NOT EXISTS download_links (
 
 # Error codes (ADR 018 / ADR 012 style)
 UPLOAD_NOT_RECEIVED = "upload_not_received"
+UPLOAD_IN_PROGRESS = "upload_in_progress"
 UPLOAD_USED = "upload_used"  # the link already received a file (page text only)
 UPLOAD_EXPIRED = "upload_expired"
 UPLOAD_WRONG_DOMAIN = "upload_wrong_domain"
@@ -59,6 +67,14 @@ TOO_LARGE = "too_large"
 LINK_EXPIRED = "link_expired"
 STAGING_FULL = "staging_full"
 TOO_MANY_PENDING_UPLOADS = "too_many_pending_uploads"
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One try at a link. `attempt_id` is random and lives in the database while it holds the link."""
+
+    upload_id: str
+    attempt_id: str
 
 
 @dataclass(frozen=True)
@@ -86,6 +102,13 @@ class UploadStore:
         self._lock = threading.Lock()
         with closing(self._connect()) as conn:
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(upload_links)")}
+            if "receiving_since" not in columns:  # a database from before the retry rules
+                conn.execute("ALTER TABLE upload_links ADD COLUMN receiving_since INTEGER")
+            if "attempt_id" not in columns:
+                conn.execute("ALTER TABLE upload_links ADD COLUMN attempt_id TEXT")
+            if "attempts" not in columns:
+                conn.execute("ALTER TABLE upload_links ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             conn.commit()
         os.chmod(self.db_path, 0o600)
 
@@ -151,44 +174,91 @@ class UploadStore:
         """None if the link can still receive a file, else an error code."""
         with closing(self._connect()) as conn:
             row = conn.execute(
-                "SELECT used, expires_at, received_at FROM upload_links WHERE token_digest = ?",
+                "SELECT used, expires_at, received_at, attempts FROM upload_links WHERE token_digest = ?",
                 (digest(self.pepper, token),),
             ).fetchone()
         if row is not None and row["received_at"] is not None:
             return UPLOAD_USED  # a second visit to a link that worked: say so, do not call it expired
-        if row is None or row["used"] or row["expires_at"] < self._now():
+        if row is None or row["used"] or row["expires_at"] < self._now() or row["attempts"] >= MAX_ATTEMPTS:
             return UPLOAD_EXPIRED
         return None
 
-    def claim_link(self, token: str) -> str | None:
-        """Use the link once. Returns the upload_id, or None if used, expired or unknown."""
+    def begin_upload(self, token: str) -> Attempt | str:
+        """Start receiving a file on the link: an Attempt, or an error code.
+
+        The link goes from free to receiving in one UPDATE that also stores a new random
+        attempt_id, so of two POSTs at the same time only one wins and the other gets
+        `upload_in_progress`. A receiving link older than RECEIVING_STALE_SECONDS was
+        abandoned and counts as free: its old attempt may still be running, but it no
+        longer holds the link (its attempt_id is gone), so it cannot stage a file or free it.
+        Each start is an attempt; after MAX_ATTEMPTS the link is dead. The link is used only
+        by `stage`.
+        """
         now = self._now()
         key = digest(self.pepper, token)
+        attempt_id = new_id(12)
         with self._lock, closing(self._connect()) as conn:
             cursor = conn.execute(
-                "UPDATE upload_links SET used = 1 WHERE token_digest = ? AND used = 0 AND expires_at >= ?",
-                (key, now),
+                "UPDATE upload_links SET receiving_since = ?, attempt_id = ?, attempts = attempts + 1"
+                " WHERE token_digest = ? AND used = 0 AND expires_at >= ? AND attempts < ?"
+                " AND (receiving_since IS NULL OR receiving_since < ?)",
+                (now, attempt_id, key, now, MAX_ATTEMPTS, now - RECEIVING_STALE_SECONDS),
             )
             conn.commit()
-            if cursor.rowcount != 1:
-                return None
             row = conn.execute(
-                "SELECT upload_id FROM upload_links WHERE token_digest = ?", (key,)
+                "SELECT upload_id, used, expires_at, attempts FROM upload_links WHERE token_digest = ?",
+                (key,),
             ).fetchone()
-        return row["upload_id"]
+        if cursor.rowcount == 1:
+            return Attempt(row["upload_id"], attempt_id)
+        if row is not None and not row["used"] and row["expires_at"] >= now and row["attempts"] < MAX_ATTEMPTS:
+            return UPLOAD_IN_PROGRESS
+        return UPLOAD_EXPIRED
 
-    def incoming_path(self, upload_id: str) -> Path:
-        return self.staging / f".incoming-{upload_id}"
+    def release_link(self, attempt: Attempt) -> bool:
+        """The attempt failed or was cancelled: free the link, but only if it still holds it.
 
-    def stage(self, upload_id: str, media_type: str) -> None:
-        """Move a fully received file into staging. Nothing is committed."""
-        os.replace(self.incoming_path(upload_id), self._staged_path(upload_id))
+        False means another attempt took over, and the link is left alone.
+        """
         with self._lock, closing(self._connect()) as conn:
-            conn.execute(
-                "UPDATE upload_links SET received_at = ?, media_type = ? WHERE upload_id = ?",
-                (self._now(), media_type, upload_id),
+            cursor = conn.execute(
+                "UPDATE upload_links SET receiving_since = NULL, attempt_id = NULL"
+                " WHERE upload_id = ? AND attempt_id = ? AND used = 0",
+                (attempt.upload_id, attempt.attempt_id),
             )
             conn.commit()
+        return cursor.rowcount == 1
+
+    def incoming_path(self, attempt: Attempt) -> Path:
+        """The partial file of one attempt: two attempts never share a file."""
+        return self.staging / f".incoming-{attempt.upload_id}-{attempt.attempt_id}"
+
+    def stage(self, attempt: Attempt, media_type: str) -> bool:
+        """Promote the attempt's whole file into staging, if it still holds the link.
+
+        The link row is updated first, with `WHERE attempt_id = ?`, and the file is moved
+        before the transaction commits. False means another attempt took over: nothing was
+        promoted, and the caller deletes its own partial file. Nothing is committed to the
+        data repository either way.
+        """
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                "UPDATE upload_links SET received_at = ?, media_type = ?, used = 1,"
+                " receiving_since = NULL, attempt_id = NULL"
+                " WHERE upload_id = ? AND attempt_id = ? AND used = 0",
+                (self._now(), media_type, attempt.upload_id, attempt.attempt_id),
+            )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                return False
+            try:
+                os.replace(self.incoming_path(attempt), self._staged_path(attempt.upload_id))
+            except OSError:
+                conn.rollback()
+                raise
+            conn.commit()
+        return True
 
     def staged(self, upload_id: str, domain: str, subject: str) -> StagedUpload | str:
         """The staged file for `add_entry`, or an error code."""

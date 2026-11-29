@@ -44,7 +44,7 @@ Rules for the file:
 - **Name:** made by the server, `<record date>-<8 random characters>.<extension>`. The phone's file name is discarded, because it can carry a diagnosis.
 - **Content:** stored byte for byte, because I want the original. Photo metadata, including location, is kept. The repository is private and never leaves my server and the backup.
 
-**Errors:** `upload_not_received`, `upload_expired`, `upload_wrong_domain`, `unsupported_type` and `too_large`.
+**Errors:** `upload_not_received`, `upload_in_progress`, `upload_expired`, `upload_wrong_domain`, `unsupported_type` and `too_large`.
 
 ### 3. Download through a one-time link
 

@@ -10,9 +10,11 @@ work runs outside the event loop.
 
 from __future__ import annotations
 
+import asyncio
 import html
 from pathlib import Path
 
+import anyio
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -36,8 +38,10 @@ from .uploads import (
     TOO_LARGE,
     UNSUPPORTED_TYPE,
     UPLOAD_EXPIRED,
+    UPLOAD_IN_PROGRESS,
     UPLOAD_NOT_RECEIVED,
     UPLOAD_USED,
+    Attempt,
     UploadStore,
 )
 
@@ -46,6 +50,7 @@ MULTIPART_OVERHEAD_BYTES = 64 * 1024
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + MULTIPART_OVERHEAD_BYTES
 
 _STATUS = {
+    UPLOAD_IN_PROGRESS: 409,
     UPLOAD_USED: 410,
     UPLOAD_EXPIRED: 410,
     UPLOAD_NOT_RECEIVED: 400,
@@ -59,9 +64,10 @@ DONE_PATH = "/upload/done"
 DONE_MESSAGE = "Arquivo recebido. Volte para o chat e diga 'enviei.'"
 
 _MESSAGES = {
+    UPLOAD_IN_PROGRESS: "Um envio já está em andamento. Espere alguns segundos e tente de novo.",
     UPLOAD_USED: "Este link já recebeu um arquivo. Volte para o chat e diga 'enviei.'",
     UPLOAD_EXPIRED: "Este link expirou ou já foi usado. Peça um novo link no chat.",
-    UPLOAD_NOT_RECEIVED: "Nenhum arquivo foi recebido. Peça um novo link no chat.",
+    UPLOAD_NOT_RECEIVED: "Nenhum arquivo foi recebido. Tente enviar de novo.",
     UNSUPPORTED_TYPE: "Tipo de arquivo não aceito. Envie PDF, JPEG, PNG ou HEIC.",
     TOO_LARGE: "Arquivo grande demais. O limite é 15 MB.",
     STAGING_FULL: "O servidor está sem espaço para novos envios agora. Tente mais tarde.",
@@ -101,8 +107,8 @@ def _page(title: str, content: str, status_code: int = 200) -> HTMLResponse:
     return html_auth_response(_PAGE.format(title=html.escape(title), content=content), status_code)
 
 
-def _rejected(code: str) -> HTMLResponse:
-    events.event(events.ATTACHMENT_REJECTED, code)
+def _rejected(code: str, reason: str | None = None) -> HTMLResponse:
+    events.event(events.ATTACHMENT_REJECTED, code, reason=reason)
     title = "Link já usado" if code == UPLOAD_USED else "Envio recusado"
     return _page(title, f"<p>{html.escape(_MESSAGES[code], quote=False)}</p>", _STATUS[code])
 
@@ -116,6 +122,7 @@ def upload_form(action: str) -> str:
         '    <label class="pick" for="file">Escolher foto ou PDF</label>\n'
         f'    <input type="file" id="file" name="file" accept="{accept}" required>\n'
         '    <button type="submit">Enviar</button>\n'
+        "    <p>Fotos grandes podem levar alguns segundos. Toque em Enviar só uma vez e espere.</p>\n"
         "  </form>"
     )
 
@@ -133,6 +140,7 @@ class StreamingUpload:
         self.size = 0
         self.head = b""
         self.error: str | None = None
+        self.reason: str | None = None  # why `upload_not_received`, from events.REJECT_REASONS
         self.files = 0
         self.part_ended = False  # the file part was closed by its boundary
         self.ended = False  # the closing boundary of the message arrived
@@ -156,6 +164,12 @@ class StreamingUpload:
             },
         )
 
+    def fail(self, code: str, reason: str | None = None) -> None:
+        """Keep the first error only."""
+        if self.error is None:
+            self.error = code
+            self.reason = reason
+
     def _part_begin(self) -> None:
         self._disposition = b""
         self._is_file = False
@@ -177,7 +191,7 @@ class StreamingUpload:
         if options.get(b"name") == b"file" and b"filename" in options:
             self.files += 1
             if self.files > 1:
-                self.error = self.error or UPLOAD_NOT_RECEIVED
+                self.fail(UPLOAD_NOT_RECEIVED, "no_file_part")  # not exactly one file part
                 return
             if self.aborted:
                 return
@@ -192,10 +206,10 @@ class StreamingUpload:
             self.head += chunk[: HEAD_BYTES - len(self.head)]
         self.size += len(chunk)
         if self.size > MAX_FILE_BYTES:
-            self.error = TOO_LARGE
+            self.fail(TOO_LARGE)
             return
         if self.size > self.budget:
-            self.error = STAGING_FULL
+            self.fail(STAGING_FULL)
             return
         self._out.write(chunk)
 
@@ -221,7 +235,7 @@ class StreamingUpload:
         try:
             self.parser.write(chunk)
         except Exception:  # noqa: BLE001 - malformed multipart from the network
-            self.error = UPLOAD_NOT_RECEIVED
+            self.fail(UPLOAD_NOT_RECEIVED, "no_file_part")  # no usable file part
 
     def close(self) -> None:
         if self._out is not None:
@@ -240,16 +254,21 @@ def _boundary(request: Request) -> bytes | None:
     return options.get(b"boundary") or None
 
 
-async def _receive_upload(request: Request, store: UploadStore, upload_id: str) -> str | None:
-    """Stream the body into staging. Returns an error code, or None when staged."""
+async def _receive_upload(
+    request: Request, store: UploadStore, attempt: Attempt
+) -> tuple[str | None, str | None]:
+    """Stream the body into staging. Returns (error code, reason), or (None, None) when staged.
+
+    The reason is only set for `upload_not_received` and comes from a closed list.
+    """
     boundary = _boundary(request)
     if boundary is None:
-        return UPLOAD_NOT_RECEIVED
+        return UPLOAD_NOT_RECEIVED, "no_boundary"
     used = await run_in_threadpool(store.staging_bytes)
     budget = MAX_STAGING_BYTES - used
     if budget <= 0:
-        return STAGING_FULL
-    upload = StreamingUpload(boundary, store.incoming_path(upload_id), budget)
+        return STAGING_FULL, None
+    upload = StreamingUpload(boundary, store.incoming_path(attempt), budget)
     read = 0
     staged = False
     try:
@@ -257,23 +276,32 @@ async def _receive_upload(request: Request, store: UploadStore, upload_id: str) 
             async for chunk in request.stream():
                 read += len(chunk)
                 if read > MAX_REQUEST_BYTES:
-                    upload.error = upload.error or TOO_LARGE
+                    upload.fail(TOO_LARGE)
                 if upload.error:
                     break  # stop reading at once; nothing more is accepted
                 await run_in_threadpool(upload.feed, chunk)
+        except asyncio.CancelledError:
+            events.event(events.ATTACHMENT_REJECTED, UPLOAD_NOT_RECEIVED, reason="client_disconnected")
+            raise
         except Exception:  # noqa: BLE001 - client went away mid-upload
-            upload.error = upload.error or UPLOAD_NOT_RECEIVED
+            upload.fail(UPLOAD_NOT_RECEIVED, "client_disconnected")
         await run_in_threadpool(upload.close)
         if upload.error is None and not upload.complete:
-            upload.error = UPLOAD_NOT_RECEIVED  # truncated body, a missing or a second file
+            # The body ended without a whole file: nothing, a second file, or cut short.
+            upload.fail(UPLOAD_NOT_RECEIVED, "no_file_part" if upload.ended and upload.files == 0 else "truncated_body")
+        if upload.error is None and upload.size == 0:
+            upload.fail(UPLOAD_NOT_RECEIVED, "empty_file")
         if upload.error is None:
             media_type = detect_type(upload.head)
             if media_type is None:
-                upload.error = UNSUPPORTED_TYPE
-            else:
-                await run_in_threadpool(store.stage, upload_id, media_type)
+                upload.fail(UNSUPPORTED_TYPE)
+            elif await run_in_threadpool(store.stage, attempt, media_type):
                 staged = True
-        return upload.error
+            else:
+                # Another attempt took the link while this one was slow. Its file is not
+                # promoted, and `finally` deletes only this attempt's own partial file.
+                upload.fail(UPLOAD_IN_PROGRESS)
+        return upload.error, upload.reason
     finally:
         if not staged:
             # Any exit without a staged file, including CancelledError: no await here, so
@@ -308,15 +336,22 @@ def register_attachment_routes(server, store: UploadStore, records_dir: Path) ->
 
     @server.custom_route("/upload/{token}", methods=["POST"], include_in_schema=False)
     async def upload_post(request: Request) -> Response:
-        upload_id = await run_in_threadpool(store.claim_link, request.path_params["token"])  # once
-        if upload_id is None:
-            return _rejected(UPLOAD_EXPIRED)
-        declared = request.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
-            return _rejected(TOO_LARGE)
-        code = await _receive_upload(request, store, upload_id)
+        attempt = await run_in_threadpool(store.begin_upload, request.path_params["token"])
+        if isinstance(attempt, str):
+            return _rejected(attempt)
+        try:
+            declared = request.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
+                return _rejected(TOO_LARGE)
+            code, reason = await _receive_upload(request, store, attempt)
+        finally:
+            # Any failure, cancellation included, frees the link for another try, but only
+            # if this attempt still holds it. After a staged file it does nothing: the link
+            # is used. Shielded, so a cancelled request still gets to run it.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(store.release_link, attempt)
         if code:
-            return _rejected(code)
+            return _rejected(code, reason)
         events.event(events.ATTACHMENT_UPLOADED, "ok")
         # 303: the browser follows with a GET, so the success page survives a reload or a back
         # button without posting the file again. The target is relative, so same-origin.

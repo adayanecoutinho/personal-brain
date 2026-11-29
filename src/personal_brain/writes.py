@@ -1,4 +1,6 @@
-"""Writes from chat: `add_entry` and `confirm_entry` (docs/adr/017-writes-from-chat.md).
+"""Writes from chat: `add_entry`, `confirm_entry` and `attach_to_entry`.
+
+docs/adr/017-writes-from-chat.md; `attach_to_entry` is docs/adr/019-attach-to-existing-record.md.
 
 The model only fills fields. The server validates them, makes the id and the
 path, serializes the front matter, checks the result with the reader's own
@@ -24,6 +26,13 @@ from pathlib import Path
 import yaml
 
 from . import events
+from .byteedit import (
+    LINK_PREFIX,
+    UnsupportedFrontMatter,
+    add_attachment_names,
+    append_body_links,
+    only_added_lines,
+)
 from .filetypes import EXTENSIONS
 from .gitrepo import GitError, GitRepo
 from .records import (
@@ -33,6 +42,7 @@ from .records import (
     ID_PATTERN,
     Record,
     RecordError,
+    _split_front_matter,
     attachments_dir,
     check_attachments,
     parse_record,
@@ -70,6 +80,10 @@ NOT_FOUND = "not_found"
 COMMIT_FAILED = "commit_failed"
 INTERNAL_ERROR = "internal_error"
 REPO_LOCKED = "repo_locked"
+
+
+def attachments_rel(domain: str) -> str:
+    return f"{domain}/{ATTACHMENTS_FOLDER}"
 
 
 def _git_code(exc: GitError) -> str:
@@ -240,14 +254,15 @@ class Writer:
         events.event(events.ENTRY_ADDED, "ok", result["id"])
         return result
 
-    def _resolve_uploads(self, entry: EntryInput, subject: str) -> list[StagedUpload]:
-        if not entry.attachments:
+    def _resolve_uploads(self, upload_ids: Iterable[str], domain: str, subject: str) -> list[StagedUpload]:
+        upload_ids = list(upload_ids)
+        if not upload_ids:
             return []
         if self.uploads is None:
             raise WriteError("upload_not_received")
         staged: list[StagedUpload] = []
-        for upload_id in entry.attachments:
-            found = self.uploads.staged(upload_id, entry.domain, subject)
+        for upload_id in upload_ids:
+            found = self.uploads.staged(upload_id, domain, subject)
             if isinstance(found, str):
                 raise WriteError(found)
             if found.media_type not in EXTENSIONS:
@@ -256,7 +271,7 @@ class Writer:
         return staged
 
     def _add_locked(self, entry: EntryInput, subject: str) -> dict:
-        staged = self._resolve_uploads(entry, subject)
+        staged = self._resolve_uploads(entry.attachments, entry.domain, subject)
         existing_ids = {r.id for r in validate_records(self.root)[0]}
         for _ in range(5):
             record_id = new_record_id(entry.date, entry.title)
@@ -431,6 +446,160 @@ class Writer:
             raise WriteError(COMMIT_FAILED) from exc
         _best_effort(self.refresher.rebuild)
         return {"id": record_id, "review_status": "confirmed", "changed": True}
+
+    # --- attach_to_entry ----------------------------------------------------
+
+    def attach_to_entry(
+        self,
+        record_id: str,
+        upload_ids: list[str],
+        *,
+        read_domains: Iterable[str],
+        write_domains: Iterable[str],
+        subject: str,
+    ) -> dict:
+        """Add 1 to 5 staged originals to a record that already exists (ADR 019)."""
+        try:
+            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+                raise WriteError(NOT_FOUND)
+            if not isinstance(upload_ids, list | tuple) or not upload_ids:
+                raise WriteError("upload_not_received")
+            if len(upload_ids) > MAX_ATTACHMENTS:
+                raise WriteError("too_many_attachments")
+            if not all(isinstance(item, str) for item in upload_ids) or len(set(upload_ids)) != len(upload_ids):
+                raise WriteError("upload_not_received")
+            with self.repo.write_lock():
+                result = self._attach_locked(record_id, list(upload_ids), set(read_domains), set(write_domains), subject)
+        except WriteError as exc:
+            events.event(events.ENTRY_REJECTED, exc.code)
+            return {"error": exc.code}
+        except GitError as exc:
+            code = _git_code(exc)
+            events.event(events.ENTRY_REJECTED, code)
+            return {"error": code}
+        except Exception:  # noqa: BLE001 - an OSError or sqlite3.Error message can name a path
+            events.event(events.ENTRY_REJECTED, INTERNAL_ERROR)
+            return {"error": INTERNAL_ERROR}
+        events.event(events.ATTACHMENT_ATTACHED, "ok")  # never the id, a name, a size or a type
+        return result
+
+    def _attach_locked(
+        self, record_id: str, upload_ids: list[str], read_domains: set[str], write_domains: set[str], subject: str
+    ) -> dict:
+        # The record is read from the disk, inside the lock, never from the index.
+        record = self._find(record_id)
+        if record is None or record.domain not in read_domains:
+            raise WriteError(NOT_FOUND)  # same answer as "outside your scope"
+        if record.domain not in write_domains:
+            raise WriteError(INSUFFICIENT_SCOPE)
+
+        path = self.root / record.source
+        original = path.read_bytes()
+        try:
+            old_text = original.decode("utf-8")
+            before = parse_record(old_text, record.source)
+        except (UnicodeDecodeError, RecordError) as exc:
+            raise WriteError("invalid_record") from exc
+        if len(before.attachments) + len(upload_ids) > MAX_ATTACHMENTS:
+            raise WriteError("too_many_attachments")
+        staged = self._resolve_uploads(upload_ids, record.domain, subject)
+        if attachments_dir(self.root, record.domain) is None:
+            raise WriteError("invalid_attachment")  # the attachments folder is a symlink
+
+        names = self._new_names(record.date, record.domain, staged)
+        try:
+            new_text = append_body_links(add_attachment_names(old_text, names), names)
+        except UnsupportedFrontMatter as exc:
+            raise WriteError("unsupported_front_matter") from exc
+        new_bytes = new_text.encode("utf-8")
+        self._check_attach_edit(original, new_bytes, record, before, names)
+
+        missing_before = len(check_attachments(self.root, before)[1])  # a missing old original is not ours
+        created: list[Path] = []
+        rel_files = [f"{record.domain}/{ATTACHMENTS_FOLDER}/{name}" for name in names]
+        rel_paths = [*rel_files, record.source]
+        tmp = path.with_name(f".{path.name}.attach")
+        claimed = False
+        replaced = False
+        try:
+            # Claimed inside the lock, before the commit, like add_entry.
+            self.uploads.set_claimed(upload_ids)
+            claimed = True
+            for item, rel_file in zip(staged, rel_files, strict=True):
+                target = self.root / rel_file
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with item.path.open("rb") as src, open(target, "xb") as dst:  # create-only
+                    created.append(target)
+                    shutil.copyfileobj(src, dst)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+            tmp.write_bytes(new_bytes)
+            os.replace(tmp, path)
+            replaced = True
+            written = path.read_bytes()
+            parsed = parse_record(written.decode("utf-8"), record.source)
+            if written != new_bytes or len(check_attachments(self.root, parsed)[1]) > missing_before:
+                raise WriteError("invalid_attachment")
+            self.repo.commit(rel_paths, f"attach {record_id}")
+        except BaseException as exc:
+            tmp.unlink(missing_ok=True)
+            if replaced:
+                path.write_bytes(original)  # byte for byte
+            self._undo_add(rel_paths, created, upload_ids if claimed else [])
+            if isinstance(exc, WriteError | GitError):
+                raise
+            if isinstance(exc, OSError | RecordError):
+                raise WriteError(COMMIT_FAILED) from exc
+            raise
+
+        # The commit is in the history: nothing below may turn it into an error.
+        _best_effort(lambda: self.uploads.drop_staged(upload_ids))
+        _best_effort(self.refresher.rebuild)
+        return {
+            "id": record_id,
+            "review_status": record.review_status,
+            "source": record.source,
+            "attachments": names,
+            "attachments_total": len(before.attachments) + len(names),
+        }
+
+    def _new_names(self, date: str, domain: str, staged: list[StagedUpload]) -> list[str]:
+        names: list[str] = []
+        for item in staged:
+            for _ in range(5):
+                name = f"{date}-{_random(ATTACHMENT_RANDOM_CHARS)}.{EXTENSIONS[item.media_type]}"
+                if name not in names and not (self.root / attachments_rel(domain) / name).exists():
+                    names.append(name)
+                    break
+            else:
+                raise WriteError("id_collision")
+        return names
+
+    @staticmethod
+    def _check_attach_edit(old: bytes, new: bytes, record: Record, before: Record, names: list[str]) -> None:
+        """The server checks its own diff before the commit (same line check as the migration)."""
+        if not only_added_lines(old, new):
+            raise WriteError("invalid_record")
+        try:
+            old_text, new_text = old.decode("utf-8"), new.decode("utf-8")
+            after = parse_record(new_text, record.source)
+            old_meta = _split_front_matter(old_text, record.source)[0]
+            new_meta = _split_front_matter(new_text, record.source)[0]
+        except (UnicodeDecodeError, RecordError) as exc:
+            raise WriteError("invalid_record") from exc
+        # review_status, confirmed_at and every other field stay as they were.
+        expected_meta = {**old_meta, "attachments": [*before.attachments, *names]}
+        added = after.body[len(before.body):] if after.body.startswith(before.body) else None
+        expected_links = [f"{LINK_PREFIX}{name}]]" for name in names]
+        if (
+            {k: v for k, v in new_meta.items() if k != "attachments"} != {k: v for k, v in old_meta.items() if k != "attachments"}
+            or list(new_meta.get("attachments") or []) != expected_meta["attachments"]
+            or list(after.attachments) != expected_meta["attachments"]
+            or after.review_status != before.review_status
+            or added is None
+            or [line.strip() for line in added.splitlines() if line.strip()] != expected_links
+        ):
+            raise WriteError("invalid_record")
 
 
 def _best_effort(action: Callable[[], object]) -> None:

@@ -12,6 +12,9 @@
 #   add_entry      write case (ADR 017): the record is added first, on a temporary
 #                  copy of the fictional records, and becomes the expected id.
 #                  `attachment: pdf|png` stages a fictional original (ADR 018).
+#   attach_to      write case (ADR 019): a fictional original is attached to the record
+#                  `id` of `domain`; that record becomes the expected id. Its status
+#                  must not change.
 #   expected_has_original   every expected record must report an original
 
 cases:
@@ -238,4 +241,15 @@ cases:
     query: ninety seconds
     scope: [training]
     expected_status: pending
+    expected_has_original: true
+
+  - id: write-attach-to-confirmed-record
+    category: writes
+    question: (after attach_to_entry) Do I have the original of the blood count, and is it still confirmed?
+    attach_to:
+      id: exam-2026-04-02-blood
+      domain: health
+      attachment: pdf
+    query: blood count
+    expected_status: confirmed
     expected_has_original: true

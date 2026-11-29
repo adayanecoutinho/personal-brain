@@ -22,3 +22,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [016](016-refresh-grace-without-stored-tokens.md) | Refresh grace window without stored tokens | Accepted |
 | [017](017-writes-from-chat.md) | Writes from chat: add_entry and confirm_entry | Accepted, amended by 018 |
 | [018](018-attachments.md) | Original files: upload and download links | Accepted |
+| [019](019-attach-to-existing-record.md) | Attach an original to an existing record | Proposed |

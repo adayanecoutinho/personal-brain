@@ -141,6 +141,10 @@ Search results also carry `has_original`. With `serve --writable` (only on `brai
 | 3 | OAuth (GitHub login, single user) and mobile clients | A question asked on the phone, with no computer on, returns a sourced answer; no token, no access |
 | 4 | Capture: add records from chat as `pending`, confirm from chat, upload the original photo through a one-time link | A photographed prescription becomes a pending record with its evidence; it is never shown as fact before confirmation |
 
+## Operations
+
+Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The public-access setup is in [docs/deploy-oauth.md](docs/deploy-oauth.md).
+
 ## Decisions
 
 All architectural decisions are recorded as ADRs in [docs/adr](docs/adr/).

@@ -23,3 +23,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [017](017-writes-from-chat.md) | Writes from chat: add_entry and confirm_entry | Accepted, amended by 018 and 019 |
 | [018](018-attachments.md) | Original files: upload and download links | Accepted, amended by 019 |
 | [019](019-attach-to-existing-record.md) | Attach an original to an existing record | Accepted |
+| [020](020-tracking-what-was-done.md) | Tracking what was done: a checklist next to the record | Proposed |

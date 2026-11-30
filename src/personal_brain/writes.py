@@ -100,15 +100,36 @@ def _random(n: int) -> str:
     return "".join(secrets.choice(_RANDOM_ALPHABET) for _ in range(n))
 
 
-def slugify(title: str) -> str:
+def _without_leading_date(slug: str, date: str) -> str:
+    """Drop the record's own date from the start of a slug, so the id does not repeat it.
+
+    Only the date of the record goes: another date stays in the slug. A shorter record date
+    (YYYY or YYYY-MM) does not eat the start of a longer date written in the title.
+    """
+    if not date or not slug.startswith(date):
+        return slug
+    rest = slug[len(date):]
+    if len(date) == len("YYYY-MM-DD"):
+        return rest.lstrip("-") if not rest[:1].isdigit() else slug
+    if rest == "":
+        return ""
+    if rest[0] == "-" and not re.match(r"-\d{2}(-|$)", rest):
+        return rest.lstrip("-")
+    return slug
+
+
+def slugify(title: str, date: str | None = None) -> str:
+    """The slug of a title for an id. With `date`, that date is removed from the start first."""
     ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    if date:
+        slug = _without_leading_date(slug, date)
     slug = slug[:SLUG_MAX_CHARS].rstrip("-")
     return slug or "entry"
 
 
 def new_record_id(date: str, title: str) -> str:
-    return f"{date}-{slugify(title)}-{_random(ID_RANDOM_CHARS)}"
+    return f"{date}-{slugify(title, date)}-{_random(ID_RANDOM_CHARS)}"
 
 
 def record_path(domain: str, event_type: str, record_id: str) -> str:

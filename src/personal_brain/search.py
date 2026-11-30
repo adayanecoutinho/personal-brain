@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 
-from .records import DATE_PATTERN, REVIEW_STATUSES
+from .records import DATE_PATTERN, DOMAIN_EVENT_TYPES, REVIEW_STATUSES
 from .tracking import counts_of, older_than, parse_checklist, valid_item_date
 
 MAX_LIMIT = 20
@@ -107,6 +107,15 @@ def _extra_filters(
     return where, params
 
 
+def _event_type_filter(event_type: str | None) -> tuple[str, list[str]]:
+    if not event_type:
+        return " AND r.event_type != 'tracking'", []
+    known = set().union(*DOMAIN_EVENT_TYPES.values())
+    if event_type not in known:
+        raise FilterError("event_type must be one of the known record types")
+    return " AND r.event_type = ?", [event_type]
+
+
 def effective_domains(
     allowed: Iterable[str] | None, requested: str | None
 ) -> list[str] | None:
@@ -138,8 +147,12 @@ def search(
     date_from: str | None = None,
     date_to: str | None = None,
     review_status: str | None = None,
+    event_type: str | None = None,
 ) -> list[dict]:
     """Search records within a scope.
+
+    Tracking checklists (ADR 020) are left out unless `event_type="tracking"` is asked for,
+    so a checklist never ranks above the record it tracks.
 
     With words: exact matches first (bm25), then prefix matches to fill the limit.
     Without words but with a filter: every matching record, newest first.
@@ -148,7 +161,11 @@ def search(
     limit = max(1, min(int(limit), MAX_LIMIT))
     scope_where, scope_params = _domain_filter(domains)
     filter_where, filter_params = _extra_filters(date_from, date_to, review_status)
-    where = scope_where + filter_where
+    type_where, type_params = _event_type_filter(event_type)
+    if event_type:
+        filter_where += type_where
+        filter_params = [*filter_params, *type_params]
+    where = scope_where + filter_where + ("" if event_type else type_where)
     params = [*scope_params, *filter_params]
     tokens = _tokens(query)
 

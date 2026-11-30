@@ -1,4 +1,4 @@
-Cases: 34 · gating passed: 31/31 · scope violations: 0 · MRR: 0.904
+Cases: 34 · gating passed: 31/31 · scope violations: 0 · MRR: 0.981
 
 | Category | Passed | Gating |
 |---|---|---|

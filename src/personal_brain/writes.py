@@ -56,6 +56,7 @@ from .tracking import (
     TrackingItem,
     append_item_lines,
     counts_of,
+    expected_item,
     format_item_line,
     only_appended_item_lines,
     only_target_item_lines_changed,
@@ -64,7 +65,6 @@ from .tracking import (
     tracking_path,
     tracking_record_id,
     tracking_title,
-    updated_item,
     validate_new_items,
     validate_status_update,
 )
@@ -699,7 +699,9 @@ class Writer:
         write_domains: set[str],
         logged: list[str],
     ) -> dict:
-        record = self._find(record_id)
+        # One scan of the records: it finds the tracked record and the ids already taken.
+        records = validate_records(self.root)[0]
+        record = next((r for r in records if r.id == record_id), None)
         if record is None or record.domain not in read_domains:
             raise WriteError(NOT_FOUND)
         if record.domain not in write_domains:
@@ -717,7 +719,7 @@ class Writer:
         if created:
             existing_items: list[TrackingItem] = []
             original = b""
-            new_text = self._render_tracking(record, new_items)
+            new_text = self._render_tracking(record, new_items, {r.id for r in records})
             new_bytes = new_text.encode("utf-8")
         else:
             original = path.read_bytes()
@@ -726,6 +728,8 @@ class Writer:
                 before = parse_record(old_text, rel)
             except (UnicodeDecodeError, RecordError) as exc:
                 raise WriteError("invalid_record") from exc
+            if before.tracks != record.id:
+                raise WriteError("invalid_record")
             existing_items, _errors = parse_checklist(before.body, rel)
             if len(existing_items) + len(new_items) > MAX_ITEMS_PER_RECORD:
                 raise WriteError("too_many_items")
@@ -736,9 +740,6 @@ class Writer:
             new_text = append_item_lines(old_text, shifted)
             new_bytes = new_text.encode("utf-8")
             self._check_track_append(original, new_bytes, rel, existing_items, shifted)
-
-        if created and len(new_items) > MAX_ITEMS_PER_RECORD:
-            raise WriteError("too_many_items")
 
         tmp = path.with_name(f".{path.name}.track")
         replaced = False
@@ -787,8 +788,9 @@ class Writer:
             "tracking": counts_of(all_items),
         }
 
-    def _render_tracking(self, record: Record, items: list[TrackingItem]) -> str:
-        existing_ids = {r.id for r in validate_records(self.root)[0]}
+    def _render_tracking(
+        self, record: Record, items: list[TrackingItem], existing_ids: set[str]
+    ) -> str:
         record_id = tracking_record_id(record.id)
         if record_id is None or record_id in existing_ids:
             title = tracking_title(record.title)
@@ -830,7 +832,7 @@ class Writer:
         before_items: list[TrackingItem],
         added: list[TrackingItem],
     ) -> None:
-        if not only_appended_item_lines(old, new):
+        if not only_appended_item_lines(old, new, len(added)):
             raise WriteError("invalid_record")
         try:
             old_text, new_text = old.decode("utf-8"), new.decode("utf-8")
@@ -922,17 +924,20 @@ class Writer:
             before = parse_record(old_text, rel)
         except (UnicodeDecodeError, RecordError) as exc:
             raise WriteError("invalid_record") from exc
+        if before.tracks != record.id:
+            raise WriteError("invalid_record")
         existing, _errors = parse_checklist(before.body, rel)
         positions, status, item_date, new_note = validate_status_update(
             raw_positions, status, date, note, existing=existing
         )
         by_pos = {item.position: item for item in existing}
-        updates = {
-            pos: updated_item(by_pos[pos], status, item_date, new_note) for pos in positions
+        edits = {pos: (status, item_date, new_note) for pos in positions}
+        expected = {
+            pos: expected_item(by_pos[pos], status, item_date, new_note) for pos in positions
         }
-        new_text = replace_item_lines(old_text, updates)
+        new_text = replace_item_lines(old_text, edits)
         new_bytes = new_text.encode("utf-8")
-        self._check_status_edit(original, new_bytes, rel, existing, updates)
+        self._check_status_edit(original, new_bytes, rel, existing, expected)
 
         tmp = path.with_name(f".{path.name}.track")
         replaced = False

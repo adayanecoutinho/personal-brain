@@ -376,3 +376,217 @@ def test_open_items_is_a_read_tool_and_write_tools_need_a_writer(db, tmp_path):
     assert "document" in tools["set_item_status"].description
     confirm = tools["confirm_entry"].description
     assert "transcription" in confirm and "open" in confirm
+
+
+# --- review adjustments (PR #14) ------------------------------------------------
+
+
+def test_missing_kind_is_other_and_unreadable_date_is_only_a_warning():
+    body = (
+        "- [ ] Hand-written moisturiser\n"
+        "- [ ] Blood panel (exam) | done: not-a-date\n"
+        "- [x] Already taken (medication) | done: also-bad\n"
+    )
+    items, errors = parse_checklist(body)
+    assert [item.kind for item in items] == ["other", "exam", "medication"]
+    assert [item.invalid for item in items] == [False, False, False]
+    assert items[0].status == "open" and items[1].status == "open" and items[2].status == "done"
+    assert items[1].date is None and items[2].date is None
+    assert {error.code for error in errors} == {"invalid_tracking_date"}
+    assert all(error.fatal is False for error in errors)
+
+
+def test_positions_are_counted_after_the_front_matter_and_not_on_unicode_separators():
+    from personal_brain.tracking import checklist_of_text, split_lines
+
+    text = (
+        "---\n"
+        "id: t\n"
+        "event_type: tracking\n"
+        "date: 2026-05-08\n"
+        "tracks: rec\n"
+        "review_status: confirmed\n"
+        "title: Tracking: X\n"
+        "---\n"
+        "intro line\n"
+        "- [ ] First (other)\n"
+        "- [ ] Second (other)\u2028- [ ] Not a new line (other)\n"
+    )
+    items, errors = checklist_of_text(text)
+    assert errors == []
+    assert [item.position for item in items] == [1, 2]
+    assert items[1].text.startswith("Second")
+    assert "Not a new line" in items[1].text
+    # U+2028 is not a line break here: the file has two item lines, not three.
+    assert len(split_lines(text)) == 11
+
+
+def test_diff_rejects_a_line_inserted_in_the_middle_or_a_change_outside_the_target():
+    from personal_brain.tracking import (
+        only_appended_item_lines,
+        only_target_item_lines_changed,
+    )
+
+    front = (
+        "---\n"
+        "id: t\n"
+        "event_type: tracking\n"
+        "date: 2026-05-08\n"
+        "tracks: rec\n"
+        "review_status: confirmed\n"
+        "title: Tracking: X\n"
+        "---\n"
+    )
+    old = (front + "- [ ] One (other)\n- [ ] Two (other)\n").encode("utf-8")
+    inserted = (front + "- [ ] Sneaky (other)\n- [ ] One (other)\n- [ ] Two (other)\n").encode("utf-8")
+    appended = old + b"- [ ] Three (other)\n"
+    assert only_appended_item_lines(old, appended, 1) is True
+    assert only_appended_item_lines(old, inserted, 1) is False
+    changed_other = old.replace(b"Two", b"TWOS")
+    assert only_target_item_lines_changed(old, changed_other, {1}) is False
+    # A real marker-only edit of item 1 is accepted.
+    edited = old.replace(b"- [ ] One", b"- [x] One", 1)
+    assert only_target_item_lines_changed(old, edited, {1}) is True
+
+
+def test_failed_commit_on_create_deletes_the_new_file(tmp_path, monkeypatch):
+    from personal_brain.gitrepo import GitError, GitRepo
+
+    writer, root, repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer)
+    rel = tracking_path("health", record_id)
+    assert not (root / rel).exists()
+    head = repo.head()
+    real_run = GitRepo.run
+
+    def failing_run(self, *args):
+        if args and args[0] == "commit":
+            raise GitError("git_failed")
+        return real_run(self, *args)
+
+    monkeypatch.setattr(GitRepo, "run", failing_run)
+    assert _track(writer, record_id) == {"error": "commit_failed"}
+    monkeypatch.setattr(GitRepo, "run", real_run)
+    assert not (root / rel).exists()
+    assert repo.head() == head
+    assert repo.run("status", "--porcelain") == ""
+
+
+def test_failed_commit_on_edit_restores_the_bytes(tmp_path, monkeypatch):
+    from personal_brain.gitrepo import GitError, GitRepo
+
+    writer, root, repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer)
+    created = _track(writer, record_id)
+    before = _bytes(root, created["source"])
+    head = repo.head()
+    real_run = GitRepo.run
+
+    def failing_run(self, *args):
+        if args and args[0] == "commit":
+            raise GitError("git_failed")
+        return real_run(self, *args)
+
+    monkeypatch.setattr(GitRepo, "run", failing_run)
+    assert _set(writer, record_id, items=[1], status="done") == {"error": "commit_failed"}
+    monkeypatch.setattr(GitRepo, "run", real_run)
+    assert _bytes(root, created["source"]) == before
+    assert repo.head() == head
+    assert repo.run("status", "--porcelain") == ""
+
+
+def test_append_keeps_crlf_and_a_file_without_a_final_newline(tmp_path):
+    writer, root, repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer)
+    created = _track(writer, record_id, items=ITEMS[:1])
+    rel = created["source"]
+    path = root / rel
+    crlf = path.read_bytes().replace(b"\n", b"\r\n")
+    path.write_bytes(crlf)
+    repo.commit([rel], "fictional crlf tracking")
+    appended = _track(writer, record_id, items=ITEMS[1:])
+    assert appended["created"] is False
+    raw = path.read_bytes()
+    assert raw.startswith(crlf)
+    assert raw.count(b"\r\n") == raw.count(b"\n") and b"Blood panel" in raw
+
+    other_id, _ = _fresh(writer, title="Fictional second spray", date="2026-07-15")
+    other = _track(writer, other_id, items=ITEMS[:1])
+    other_path = root / other["source"]
+    stripped = other_path.read_bytes()
+    assert stripped.endswith(b"\n")
+    stripped = stripped[:-1]
+    other_path.write_bytes(stripped)
+    repo.commit([other["source"]], "fictional no final newline")
+    again = _track(writer, other_id, items=ITEMS[1:])
+    assert again["created"] is False
+    new = other_path.read_bytes()
+    assert new.startswith(stripped + b"\n")
+    assert ITEMS[1]["text"].encode() in new
+
+
+def test_hand_written_item_without_kind_appears_in_open_items_as_other(tmp_path):
+    writer, root, _repo, db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer)
+    created = _track(writer, record_id, items=ITEMS[:1])
+    path = root / created["source"]
+    ending = b"\r\n" if path.read_bytes().endswith(b"\r\n") else b"\n"
+    path.write_bytes(path.read_bytes() + b"- [ ] Hand-written moisturiser" + ending)
+    writer.refresher.rebuild()
+    found = [item for item in open_items(db) if item["id"] == record_id]
+    assert any(
+        item["text"] == "Hand-written moisturiser" and item["kind"] == "other" for item in found
+    )
+
+
+def test_set_item_status_changes_only_the_marker_and_the_done_and_note_fields(tmp_path):
+    writer, root, _repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer, title="Fictional odd spacing spray")
+    created = _track(writer, record_id, items=ITEMS[:1])
+    rel = created["source"]
+    path = root / rel
+    text = path.read_text(encoding="utf-8")
+    odd = "- [ ]   Vitamin D 2,000 IU daily (medication)  |  extra: stay  | note: keep"
+    text = text.replace("- [ ] Vitamin D 2,000 IU daily (medication)", odd)
+    path.write_text(text, encoding="utf-8")
+    result = _set(writer, record_id, items=[1], status="done", date="2026-05-11")
+    assert "error" not in result
+    raw = path.read_text(encoding="utf-8")
+    assert "  |  extra: stay" in raw
+    assert "note: keep" in raw
+    assert "   Vitamin D 2,000 IU daily (medication)  |" in raw
+    assert "- [x]   Vitamin D" in raw or "- [X]   Vitamin D" in raw
+    assert "done: 2026-05-11" in raw
+    items, errors = parse_checklist(parse_record(raw, rel).body)
+    assert errors == []
+    assert items[0].status == "done" and items[0].date == "2026-05-11"
+    assert items[0].note == "keep" and items[0].kind == "medication"
+
+
+def test_search_leaves_tracking_out_unless_the_filter_asks_for_it(db):
+    from personal_brain.search import search
+
+    results = search(db, "vitamin")
+    assert results
+    assert all(row["event_type"] != "tracking" for row in results)
+    assert any(row["id"] == VITAMIN for row in results)
+    only_tracking = search(db, "vitamin", event_type="tracking")
+    assert only_tracking
+    assert all(row["event_type"] == "tracking" for row in only_tracking)
+    assert any(row["id"] == f"{VITAMIN}-tracking" for row in only_tracking)
+
+
+def test_tracks_that_do_not_match_the_requested_id_is_invalid_record(tmp_path):
+    writer, root, _repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer)
+    created = _track(writer, record_id, items=ITEMS[:1])
+    path = root / created["source"]
+    before = path.read_bytes()
+    text = path.read_text(encoding="utf-8").replace(f"tracks: {record_id}", "tracks: enc-2026-01-20-gastro")
+    path.write_bytes(text.encode("utf-8"))
+    mutated = path.read_bytes()
+    assert _track(writer, record_id, items=ITEMS[1:]) == {"error": "invalid_record"}
+    assert path.read_bytes() == mutated
+    assert _set(writer, record_id, items=[1], status="done") == {"error": "invalid_record"}
+    assert path.read_bytes() == mutated
+    assert before != mutated

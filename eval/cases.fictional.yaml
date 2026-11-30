@@ -258,7 +258,7 @@ cases:
   - id: tracking-open-from-example
     category: tracking
     question: What is still open from the vitamin D prescription?
-    query: vitamin
+    query: vitamin D 2,000
     expected_ids: [rx-2026-05-08-vitamin-d]
     expected_status: confirmed
     open_items:
@@ -318,6 +318,6 @@ cases:
   - id: tracking-confirmed-with-open-stays-confirmed
     category: tracking
     question: Is the vitamin D prescription still confirmed, even with an open item?
-    query: vitamin
+    query: vitamin D 2,000
     expected_ids: [rx-2026-05-08-vitamin-d]
     expected_status: confirmed

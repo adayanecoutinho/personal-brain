@@ -158,7 +158,7 @@ def create_server(
             "Search personal records by keywords, optionally within one domain "
             "(for example 'health' or 'training'). Optional filters: date_from and "
             "date_to (YYYY, YYYY-MM or YYYY-MM-DD; a record with a partial date matches "
-            "when its period overlaps), and review_status ('pending' or 'confirmed'). "
+            "when its period overlaps), review_status ('pending' or 'confirmed') and event_type. Tracking checklists are left out unless event_type is 'tracking'. "
             "The query may be empty when a filter is given: results are then listed "
             f"newest first.{scope_note} {PENDING_NOTE}"
         ),
@@ -171,6 +171,7 @@ def create_server(
         date_from: str | None = None,
         date_to: str | None = None,
         review_status: str | None = None,
+        event_type: str | None = None,
     ) -> list[dict] | dict:
         _refresh()
         try:
@@ -182,6 +183,7 @@ def create_server(
                 date_from=date_from,
                 date_to=date_to,
                 review_status=review_status,
+                event_type=event_type,
             )
         except queries.FilterError as exc:
             return {"error": "invalid_filter", "detail": str(exc)}

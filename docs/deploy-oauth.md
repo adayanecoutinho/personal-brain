@@ -1,5 +1,7 @@
 # Public Brain access (OAuth)
 
+For day-to-day operation (alerts, login problems, rollback, restore) see the [runbook](runbook.md).
+
 This document lists the steps that only the owner of the data can take.
 The code in this repository does not create a GitHub OAuth App, change DNS,
 open a proxy route, or write secrets.
@@ -92,11 +94,8 @@ mounts the data repository read-write at `/data/records`, and gets the
 its index (`/data/index`). Without `--auth`, `--writable` over HTTP only starts
 on `127.0.0.1` or `localhost`.
 
-Runbook note: in Coolify, re-creating the File Storage that mounts the data
-repository at `/data/records` on the private service through the interface puts
-the mount back to read-write. After any change to that service's storage, run
-`docker inspect` on the container and confirm that `/data/records` shows
-`"RW": false`. A file created there must fail with "Read-only file system".
+Operations note: re-creating the Coolify File Storage for /data/records on the private service can put the mount back to read-write. The check is in the [runbook](runbook.md#5-lessons-learned).
+
 
 ### One-time ownership change of the data repository
 

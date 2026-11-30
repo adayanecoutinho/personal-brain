@@ -1,6 +1,6 @@
 # 017. Writes from chat: `add_entry` and `confirm_entry`
 
-- **Status:** Accepted, amended by [ADR 018](018-attachments.md) (`add_entry` gains `attachments`) and [ADR 019](019-attach-to-existing-record.md) (`attach_to_entry`)
+- **Status:** Accepted, amended by [ADR 018](018-attachments.md) (`add_entry` gains `attachments`), [ADR 019](019-attach-to-existing-record.md) (`attach_to_entry`) and [ADR 020](020-tracking-what-was-done.md) (`track_items` and `set_item_status`)
 - **Date:** 2026-11-28
 - **Builds on:** [ADR 002](002-git-repository-as-source-of-truth.md) (one commit per change), [ADR 005](005-pending-before-confirmed.md) (pending before confirmed), [ADR 006](006-read-only-tools-first.md) (append-only writes), [ADR 015](015-oauth-with-github-login.md) (scopes come from the token)
 

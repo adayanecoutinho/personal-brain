@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .records import DATE_PATTERN, REVIEW_STATUSES
+from .tracking import counts_of, older_than, parse_checklist, valid_item_date
 
 MAX_LIMIT = 20
 _TOKEN = re.compile(r"\w+", re.UNICODE)
@@ -199,13 +200,81 @@ def read_entry(
     with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
         row = conn.execute(
             "SELECT r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.body,"
-            f" r.source, r.sha256, r.attachments, r.origin FROM records r WHERE r.id = ?{where}",
+            f" r.source, r.sha256, r.attachments, r.origin, r.tracks FROM records r WHERE r.id = ?{where}",
             (record_id, *params),
         ).fetchone()
-    if not row:
+        if not row:
+            return None
+        entry = dict(row)
+        entry["attachments"] = json.loads(entry["attachments"])
+        if entry["origin"] is None:
+            del entry["origin"]  # a record without an origin does not gain the field
+        if entry["tracks"] is None:
+            del entry["tracks"]
+        summary = _tracking_summary(conn, entry["id"])
+        if summary is not None:
+            entry["tracking"] = summary
+        return entry
+
+
+def _tracking_summary(conn: sqlite3.Connection, record_id: str) -> dict[str, int] | None:
+    """Item counts of the checklist that tracks `record_id`, or None when there is none."""
+    row = conn.execute(
+        "SELECT body FROM records WHERE event_type = 'tracking' AND tracks = ?",
+        (record_id,),
+    ).fetchone()
+    if row is None:
         return None
-    entry = dict(row)
-    entry["attachments"] = json.loads(entry["attachments"])
-    if entry["origin"] is None:
-        del entry["origin"]  # a record without an origin does not gain the field
-    return entry
+    items, _errors = parse_checklist(row["body"])
+    return counts_of(items)
+
+
+def open_items(
+    db_path: Path,
+    domains: Iterable[str] | None = None,
+    before: str | None = None,
+) -> list[dict] | dict:
+    """Open checklist items, oldest tracked record first (ADR 020).
+
+    `before` keeps records whose period ends before the start of that date.
+    """
+    if before is not None:
+        if not isinstance(before, str) or not valid_item_date(before.strip()):
+            return {"error": "invalid_date"}
+        before = before.strip()
+    domain_where, domain_params = _domain_filter(domains)
+    domain_where = domain_where.replace("r.", "t.")
+    with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
+        rows = conn.execute(
+            """
+            SELECT t.tracks, t.body, t.date AS tracking_date, t.title AS tracking_title,
+                   r.title AS tracked_title, r.date AS tracked_date
+            FROM records t
+            LEFT JOIN records r ON r.id = t.tracks
+            WHERE t.event_type = 'tracking'"""
+            + domain_where
+            + " ORDER BY COALESCE(r.date, t.date), t.tracks, t.id",
+            domain_params,
+        ).fetchall()
+    found: list[dict] = []
+    for row in rows:
+        date = row["tracked_date"] or row["tracking_date"]
+        if before is not None and not older_than(date, before):
+            continue
+        items, _errors = parse_checklist(row["body"])
+        title = row["tracked_title"] or row["tracking_title"]
+        for item in items:
+            if item.status != "open":
+                continue
+            found.append(
+                {
+                    "id": row["tracks"],
+                    "title": title,
+                    "date": date,
+                    "position": item.position,
+                    "text": item.text,
+                    "kind": item.kind,
+                }
+            )
+    found.sort(key=lambda item: (item["date"], item["id"], item["position"]))
+    return found

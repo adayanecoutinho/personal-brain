@@ -1,4 +1,4 @@
-Cases: 29 · gating passed: 26/26 · scope violations: 0 · MRR: 0.976
+Cases: 34 · gating passed: 31/31 · scope violations: 0 · MRR: 0.904
 
 | Category | Passed | Gating |
 |---|---|---|
@@ -10,5 +10,6 @@ Cases: 29 · gating passed: 26/26 · scope violations: 0 · MRR: 0.976
 | prescription_vs_use | 3/3 | yes |
 | scope | 4/4 | yes |
 | timeline | 3/3 | yes |
+| tracking | 4/4 | yes |
 | word_variants | 2/2 | yes |
-| writes | 3/3 | yes |
+| writes | 4/4 | yes |

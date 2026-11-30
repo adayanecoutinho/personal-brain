@@ -110,25 +110,29 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | scope (least privilege) | 4/4 | yes |
 | word variants (prefix) | 2/2 | yes |
 | timeline (period filter) | 3/3 | yes |
-| writes (added, then searched) | 3/3 | yes |
+| writes (added, then searched) | 4/4 | yes |
+| tracking (checklists, ADR 020) | 4/4 | yes |
 | paraphrases | 0/3 | no, informational |
 
-**26/26 gating cases, 0 scope violations, MRR 0.976.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail: that is the measured limit of keyword search, and the evidence any move to semantic search has to beat.
+**31/31 gating cases, 0 scope violations, MRR 0.904.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail: that is the measured limit of keyword search, and the evidence any move to semantic search has to beat.
 
 ## Tools
 
 | Tool | Purpose | Returns |
 |---|---|---|
-| `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period or review status. The query may be empty when a filter is given ([ADR 014](docs/adr/014-prefix-matching-and-filters.md)) | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
-| `read_entry(id)` | Read one full record | All fields plus `body`, `attachments` (name, type and size of each original) and, when the record has one, `origin` (where the text came from; `source` stays the file path) |
+| `open_items(before=None)` | List every open checklist item, oldest record first; optional `before` keeps records older than that date. `open` means not done yet, not `pending` | tracked record `id`, `title`, `date`, `position`, `text`, `kind` |
+| `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period or review status. The query may be empty when a filter is given ([ADR 014](docs/adr/014-prefix-matching-and-filters.md)). `pending` means the transcription has not been reviewed, not that a checklist item is still open | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
+| `read_entry(id)` | Read one full record | All fields plus `body`, `attachments` (name, type and size of each original) and, when the record has one, `origin` (where the text came from; `source` stays the file path). A record with a checklist also returns a `tracking` summary (counts of `open`, `done` and `wont_do` items) |
 
-Search results also carry `has_original`. With `serve --writable` (only on `brain-public`), five more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md)). There is no edit, delete or list tool.
+Search results also carry `has_original`. `open_items` lists checklist items that are still open ([ADR 020](docs/adr/020-tracking-what-was-done.md)). With `serve --writable` (only on `brain-public`), seven more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). There is no edit, delete or general list tool.
 
 | Tool | Purpose | Needs |
 |---|---|---|
 | `add_entry(domain, event_type, date, title, body, source, attachments=None)` | Adds one record, always `pending`, in one commit with its originals | read and write scope of the domain |
 | `attach_to_entry(id, attachments)` | Adds 1 to 5 originals (`upload_id` values) to a record that already exists, in one commit; at most 5 in total; `review_status` does not change | read and write scope of the domain |
 | `confirm_entry(id)` | Moves one record from `pending` to `confirmed` (only when the owner explicitly confirms it) | read and write scope |
+| `track_items(id, items, status="open", date=None)` | Creates or extends the checklist of a `prescription`, `exam`, `encounter` or `follow_up`; a second call appends; saved as `confirmed` | read and write scope of the domain |
+| `set_item_status(id, items, status, date=None, note=None)` | Changes the state of checklist items by 1-based position; only those lines change | read and write scope of the domain |
 | `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
 | `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |
 

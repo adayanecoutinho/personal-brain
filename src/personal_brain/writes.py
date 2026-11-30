@@ -18,7 +18,7 @@ import shutil
 import string
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from datetime import date as calendar_date
 from pathlib import Path
@@ -50,6 +50,24 @@ from .records import (
     validate_records,
 )
 from .refresh import IndexRefresher
+from .tracking import (
+    MAX_ITEMS_PER_RECORD,
+    TRACKABLE_TYPES,
+    TrackingItem,
+    append_item_lines,
+    counts_of,
+    format_item_line,
+    only_appended_item_lines,
+    only_target_item_lines_changed,
+    parse_checklist,
+    replace_item_lines,
+    tracking_path,
+    tracking_record_id,
+    tracking_title,
+    updated_item,
+    validate_new_items,
+    validate_status_update,
+)
 from .uploads import StagedUpload, UploadStore
 
 TITLE_MAX_CHARS = 120
@@ -71,6 +89,7 @@ EVENT_TYPE_FOLDERS: dict[str, str] = {
     "methodology": "methodology",
     "rule": "rules",
     "restriction": "restrictions",
+    "tracking": "tracking",
 }
 
 _STATUS_LINE = re.compile(r"""^review_status:\s*(['"]?)(pending|confirmed)\1\s*$""")
@@ -179,7 +198,11 @@ def validate_input(
     """Every field is checked. Nothing is filled in or guessed: an unknown date is refused."""
     if not isinstance(domain, str) or domain not in DOMAIN_EVENT_TYPES:
         raise WriteError("unknown_domain")
-    if not isinstance(event_type, str) or event_type not in DOMAIN_EVENT_TYPES[domain]:
+    if (
+        not isinstance(event_type, str)
+        or event_type not in DOMAIN_EVENT_TYPES[domain]
+        or event_type == "tracking"  # only track_items creates these (ADR 020)
+    ):
         raise WriteError("unknown_event_type")
     if not isinstance(date, str) or not _valid_calendar_date(date.strip()):
         raise WriteError("invalid_date")
@@ -622,6 +645,357 @@ class Writer:
             or [line.strip() for line in added.splitlines() if line.strip()] != expected_links
         ):
             raise WriteError("invalid_record")
+
+    # --- track_items / set_item_status (ADR 020) ----------------------------
+
+    def track_items(
+        self,
+        record_id: str,
+        items: list[dict],
+        status: str = "open",
+        date: str | None = None,
+        *,
+        read_domains: Iterable[str],
+        write_domains: Iterable[str],
+    ) -> dict:
+        """Create or extend the tracking checklist of a record (ADR 020)."""
+        logged = [events.TRACKING_CREATED]
+        try:
+            new_items, _status, _item_date = validate_new_items(items, status, date)
+            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+                raise WriteError(NOT_FOUND)
+            with self.repo.write_lock():
+                result = self._track_locked(
+                    record_id, new_items, set(read_domains), set(write_domains), logged
+                )
+        except WriteError as exc:
+            events.event(logged[0], exc.code)
+            return {"error": exc.code}
+        except ValueError as exc:
+            # validate_new_items raises ValueError(code)
+            code = str(exc)
+            if code not in {
+                "invalid_item", "invalid_status", "invalid_date", "too_many_items",
+            }:
+                events.event(logged[0], INTERNAL_ERROR)
+                return {"error": INTERNAL_ERROR}
+            events.event(logged[0], code)
+            return {"error": code}
+        except GitError as exc:
+            code = _git_code(exc)
+            events.event(logged[0], code)
+            return {"error": code}
+        except Exception:  # noqa: BLE001 - an OSError or sqlite3.Error message can name a path
+            events.event(logged[0], INTERNAL_ERROR)
+            return {"error": INTERNAL_ERROR}
+        events.event(logged[0], "ok")
+        return result
+
+    def _track_locked(
+        self,
+        record_id: str,
+        new_items: list[TrackingItem],
+        read_domains: set[str],
+        write_domains: set[str],
+        logged: list[str],
+    ) -> dict:
+        record = self._find(record_id)
+        if record is None or record.domain not in read_domains:
+            raise WriteError(NOT_FOUND)
+        if record.domain not in write_domains:
+            raise WriteError(INSUFFICIENT_SCOPE)
+        if record.event_type not in TRACKABLE_TYPES:
+            raise WriteError("untrackable_type")
+
+        tracked_path = self.root / record.source
+        tracked_original = tracked_path.read_bytes()
+        rel = tracking_path(record.domain, record.id)
+        path = self.root / rel
+        created = not path.exists()
+        logged[0] = events.TRACKING_CREATED if created else events.TRACKING_UPDATED
+
+        if created:
+            existing_items: list[TrackingItem] = []
+            original = b""
+            new_text = self._render_tracking(record, new_items)
+            new_bytes = new_text.encode("utf-8")
+        else:
+            original = path.read_bytes()
+            try:
+                old_text = original.decode("utf-8")
+                before = parse_record(old_text, rel)
+            except (UnicodeDecodeError, RecordError) as exc:
+                raise WriteError("invalid_record") from exc
+            existing_items, _errors = parse_checklist(before.body, rel)
+            if len(existing_items) + len(new_items) > MAX_ITEMS_PER_RECORD:
+                raise WriteError("too_many_items")
+            # Positions of the new items continue after the ones already there.
+            shifted = [
+                replace(item, position=len(existing_items) + item.position) for item in new_items
+            ]
+            new_text = append_item_lines(old_text, shifted)
+            new_bytes = new_text.encode("utf-8")
+            self._check_track_append(original, new_bytes, rel, existing_items, shifted)
+
+        if created and len(new_items) > MAX_ITEMS_PER_RECORD:
+            raise WriteError("too_many_items")
+
+        tmp = path.with_name(f".{path.name}.track")
+        replaced = False
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_bytes(new_bytes)
+            if created and path.exists():
+                raise WriteError(COMMIT_FAILED)  # create-only
+            os.replace(tmp, path)
+            replaced = True
+            written = path.read_bytes()
+            if written != new_bytes:
+                raise WriteError("invalid_record")
+            parse_record(written.decode("utf-8"), rel)
+            if tracked_path.read_bytes() != tracked_original:
+                raise WriteError("invalid_record")
+            self.repo.commit([rel], f"track {record_id}")
+        except BaseException as exc:
+            tmp.unlink(missing_ok=True)
+            if replaced:
+                if created:
+                    path.unlink(missing_ok=True)
+                    try:
+                        path.parent.rmdir()
+                    except OSError:
+                        pass
+                else:
+                    path.write_bytes(original)
+            _best_effort(lambda: self.repo.unstage([rel]))
+            if isinstance(exc, WriteError | GitError):
+                raise
+            if isinstance(exc, OSError | RecordError):
+                raise WriteError(COMMIT_FAILED) from exc
+            raise
+
+        _best_effort(self.refresher.rebuild)
+        all_items = existing_items + [
+            replace(item, position=len(existing_items) + item.position) for item in new_items
+        ]
+        return {
+            "id": record_id,
+            "source": rel,
+            "created": created,
+            "items_added": len(new_items),
+            "items_total": len(all_items),
+            "tracking": counts_of(all_items),
+        }
+
+    def _render_tracking(self, record: Record, items: list[TrackingItem]) -> str:
+        existing_ids = {r.id for r in validate_records(self.root)[0]}
+        record_id = tracking_record_id(record.id)
+        if record_id is None or record_id in existing_ids:
+            title = tracking_title(record.title)
+            for _ in range(5):
+                record_id = new_record_id(record.date, title)
+                if record_id not in existing_ids:
+                    break
+            else:
+                raise WriteError("id_collision")
+        meta = {
+            "id": record_id,
+            "event_type": "tracking",
+            "date": record.date,
+            "tracks": record.id,
+            "review_status": "confirmed",
+            "confirmed_at": self.now(),
+            "title": tracking_title(record.title),
+        }
+        body = "\n".join(format_item_line(item) for item in items)
+        text = render_record(meta, body)
+        try:
+            parsed = parse_record(text, tracking_path(record.domain, record.id))
+        except RecordError as exc:
+            raise WriteError("invalid_record") from exc
+        if (
+            parsed.event_type != "tracking"
+            or parsed.tracks != record.id
+            or parsed.review_status != "confirmed"
+            or parsed.date != record.date
+        ):
+            raise WriteError("invalid_record")
+        return text
+
+    @staticmethod
+    def _check_track_append(
+        old: bytes,
+        new: bytes,
+        rel: str,
+        before_items: list[TrackingItem],
+        added: list[TrackingItem],
+    ) -> None:
+        if not only_appended_item_lines(old, new):
+            raise WriteError("invalid_record")
+        try:
+            old_text, new_text = old.decode("utf-8"), new.decode("utf-8")
+            after = parse_record(new_text, rel)
+            before = parse_record(old_text, rel)
+            old_meta = _split_front_matter(old_text, rel)[0]
+            new_meta = _split_front_matter(new_text, rel)[0]
+        except (UnicodeDecodeError, RecordError) as exc:
+            raise WriteError("invalid_record") from exc
+        after_items, _errors = parse_checklist(after.body, rel)
+        expected = before_items + added
+        if (
+            new_meta != old_meta
+            or after.review_status != before.review_status
+            or after.tracks != before.tracks
+            or after.body[: len(before.body)] != before.body
+            or [(i.text, i.kind, i.status, i.date, i.note) for i in after_items]
+            != [(i.text, i.kind, i.status, i.date, i.note) for i in expected]
+        ):
+            raise WriteError("invalid_record")
+
+    def set_item_status(
+        self,
+        record_id: str,
+        items: list[int],
+        status: str,
+        date: str | None = None,
+        note: str | None = None,
+        *,
+        read_domains: Iterable[str],
+        write_domains: Iterable[str],
+    ) -> dict:
+        """Change the state of one or more checklist items (ADR 020)."""
+        try:
+            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+                raise WriteError(NOT_FOUND)
+            with self.repo.write_lock():
+                result = self._set_status_locked(
+                    record_id, items, status, date, note, set(read_domains), set(write_domains)
+                )
+        except WriteError as exc:
+            events.event(events.TRACKING_UPDATED, exc.code)
+            return {"error": exc.code}
+        except ValueError as exc:
+            code = str(exc)
+            if code not in {"invalid_item", "invalid_status", "invalid_date", "item_not_found"}:
+                events.event(events.TRACKING_UPDATED, INTERNAL_ERROR)
+                return {"error": INTERNAL_ERROR}
+            events.event(events.TRACKING_UPDATED, code)
+            return {"error": code}
+        except GitError as exc:
+            code = _git_code(exc)
+            events.event(events.TRACKING_UPDATED, code)
+            return {"error": code}
+        except Exception:  # noqa: BLE001 - an OSError or sqlite3.Error message can name a path
+            events.event(events.TRACKING_UPDATED, INTERNAL_ERROR)
+            return {"error": INTERNAL_ERROR}
+        events.event(events.TRACKING_UPDATED, "ok")
+        return result
+
+    def _set_status_locked(
+        self,
+        record_id: str,
+        raw_positions: list[int],
+        status: str,
+        date: str | None,
+        note: str | None,
+        read_domains: set[str],
+        write_domains: set[str],
+    ) -> dict:
+        record = self._find(record_id)
+        if record is None or record.domain not in read_domains:
+            raise WriteError(NOT_FOUND)
+        if record.domain not in write_domains:
+            raise WriteError(INSUFFICIENT_SCOPE)
+        if record.event_type not in TRACKABLE_TYPES:
+            raise WriteError("untrackable_type")
+
+        tracked_path = self.root / record.source
+        tracked_original = tracked_path.read_bytes()
+        rel = tracking_path(record.domain, record.id)
+        path = self.root / rel
+        if not path.exists():
+            raise WriteError("item_not_found")
+
+        original = path.read_bytes()
+        try:
+            old_text = original.decode("utf-8")
+            before = parse_record(old_text, rel)
+        except (UnicodeDecodeError, RecordError) as exc:
+            raise WriteError("invalid_record") from exc
+        existing, _errors = parse_checklist(before.body, rel)
+        positions, status, item_date, new_note = validate_status_update(
+            raw_positions, status, date, note, existing=existing
+        )
+        by_pos = {item.position: item for item in existing}
+        updates = {
+            pos: updated_item(by_pos[pos], status, item_date, new_note) for pos in positions
+        }
+        new_text = replace_item_lines(old_text, updates)
+        new_bytes = new_text.encode("utf-8")
+        self._check_status_edit(original, new_bytes, rel, existing, updates)
+
+        tmp = path.with_name(f".{path.name}.track")
+        replaced = False
+        try:
+            tmp.write_bytes(new_bytes)
+            os.replace(tmp, path)
+            replaced = True
+            written = path.read_bytes()
+            if written != new_bytes:
+                raise WriteError("invalid_record")
+            if tracked_path.read_bytes() != tracked_original:
+                raise WriteError("invalid_record")
+            self.repo.commit([rel], f"track {record_id}")
+        except BaseException as exc:
+            tmp.unlink(missing_ok=True)
+            if replaced:
+                path.write_bytes(original)
+            _best_effort(lambda: self.repo.unstage([rel]))
+            if isinstance(exc, WriteError | GitError):
+                raise
+            if isinstance(exc, OSError | RecordError):
+                raise WriteError(COMMIT_FAILED) from exc
+            raise
+
+        _best_effort(self.refresher.rebuild)
+        after_items, _ = parse_checklist(parse_record(new_text, rel).body, rel)
+        return {
+            "id": record_id,
+            "source": rel,
+            "updated": positions,
+            "tracking": counts_of(after_items),
+        }
+
+    @staticmethod
+    def _check_status_edit(
+        old: bytes,
+        new: bytes,
+        rel: str,
+        before_items: list[TrackingItem],
+        updates: dict[int, TrackingItem],
+    ) -> None:
+        if not only_target_item_lines_changed(old, new, set(updates)):
+            raise WriteError("invalid_record")
+        try:
+            old_text, new_text = old.decode("utf-8"), new.decode("utf-8")
+            after = parse_record(new_text, rel)
+            before = parse_record(old_text, rel)
+            old_meta = _split_front_matter(old_text, rel)[0]
+            new_meta = _split_front_matter(new_text, rel)[0]
+        except (UnicodeDecodeError, RecordError) as exc:
+            raise WriteError("invalid_record") from exc
+        after_items, _errors = parse_checklist(after.body, rel)
+        expected = [updates.get(item.position, item) for item in before_items]
+        if (
+            new_meta != old_meta
+            or after.review_status != before.review_status
+            or after.tracks != before.tracks
+            or [(i.text, i.kind) for i in after_items] != [(i.text, i.kind) for i in before_items]
+            or [(i.status, i.date, i.note, i.text, i.kind) for i in after_items]
+            != [(i.status, i.date, i.note, i.text, i.kind) for i in expected]
+        ):
+            raise WriteError("invalid_record")
+
 
 
 def _best_effort(action: Callable[[], object]) -> None:

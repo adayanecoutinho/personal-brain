@@ -7,11 +7,14 @@ def test_server_exposes_only_read_tools(db):
     server = create_server(db)
     tools = asyncio.run(server.list_tools())
     names = sorted(tool.name for tool in tools)
-    assert names == ["read_entry", "search"]
+    assert names == ["open_items", "read_entry", "search"]
     for tool in tools:
         assert "pending" in tool.description
-        assert "source" in tool.description
+        assert "open" in tool.description
         assert tool.annotations.read_only_hint is True
+    for tool in tools:
+        if tool.name in {"search", "read_entry"}:
+            assert "source" in tool.description
 
 
 def test_search_tool_returns_sourced_results(db):

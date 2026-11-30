@@ -253,3 +253,71 @@ cases:
     query: blood count
     expected_status: confirmed
     expected_has_original: true
+
+  # --- Tracking (ADR 020) ----------------------------------------------------
+  - id: tracking-open-from-example
+    category: tracking
+    question: What is still open from the vitamin D prescription?
+    query: vitamin
+    expected_ids: [rx-2026-05-08-vitamin-d]
+    expected_status: confirmed
+    open_items:
+      expected:
+        - id: rx-2026-05-08-vitamin-d
+          position: 2
+          text: Blood panel in three months
+          kind: exam
+      forbidden:
+        - id: rx-2026-05-08-vitamin-d
+          position: 1
+        - id: rx-2026-05-08-vitamin-d
+          position: 3
+
+  - id: tracking-mark-done-leaves-remaining-open
+    category: tracking
+    question: (after marking one item done) What is still open from the magnesium prescription?
+    add_entry:
+      domain: health
+      event_type: prescription
+      date: 2022-11-02
+      title: "Prescription: fictional magnesium citrate"
+      body: Fictional doctor prescribed magnesium citrate at night.
+      source: fictional photo of prescription
+    track:
+      items:
+        - text: Magnesium citrate at night
+          kind: medication
+        - text: Repeat blood panel
+          kind: exam
+      then_set:
+        items: [1]
+        status: done
+    open_items:
+      expected:
+        - position: 2
+          text: Repeat blood panel
+          kind: exam
+      forbidden:
+        - position: 1
+    query: magnesium citrate
+    expected_status: pending
+
+  - id: tracking-pending-all-done-stays-pending
+    category: tracking
+    question: (after marking every item done) Is the ultrasound order still pending review?
+    track:
+      id: exam-2026-06-ultrasound
+      items:
+        - text: Abdominal ultrasound
+          kind: exam
+      status: done
+    query: ultrasound
+    expected_ids: [exam-2026-06-ultrasound]
+    expected_status: pending
+
+  - id: tracking-confirmed-with-open-stays-confirmed
+    category: tracking
+    question: Is the vitamin D prescription still confirmed, even with an open item?
+    query: vitamin
+    expected_ids: [rx-2026-05-08-vitamin-d]
+    expected_status: confirmed

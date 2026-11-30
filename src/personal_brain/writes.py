@@ -40,6 +40,7 @@ from .records import (
     DATE_PATTERN,
     DOMAIN_EVENT_TYPES,
     ID_PATTERN,
+    ORIGIN_MAX_CHARS,
     Record,
     RecordError,
     _split_front_matter,
@@ -53,7 +54,7 @@ from .uploads import StagedUpload, UploadStore
 
 TITLE_MAX_CHARS = 120
 BODY_MAX_BYTES = 20 * 1024
-SOURCE_MAX_CHARS = 200
+SOURCE_MAX_CHARS = ORIGIN_MAX_CHARS
 MAX_ATTACHMENTS = 5
 SLUG_MAX_CHARS = 40
 ID_RANDOM_CHARS = 4

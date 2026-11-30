@@ -30,7 +30,8 @@ CREATE TABLE records (
     body TEXT NOT NULL,
     source TEXT NOT NULL,
     sha256 TEXT NOT NULL,
-    attachments TEXT NOT NULL DEFAULT '[]'  -- JSON: name, type and size of each original
+    attachments TEXT NOT NULL DEFAULT '[]',  -- JSON: name, type and size of each original
+    origin TEXT  -- where the text came from; NULL when the record has none or it is invalid
 );
 CREATE VIRTUAL TABLE records_fts USING fts5(
     title,
@@ -72,14 +73,15 @@ def build_index(records_dir: Path, db_path: Path) -> int:
         conn.executemany(
             "INSERT INTO records"
             " (id, domain, event_type, date, date_start, date_end,"
-            "  review_status, title, body, source, sha256, attachments)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  review_status, title, body, source, sha256, attachments, origin)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     r.id, r.domain, r.event_type, r.date, *date_bounds(r.date),
                     r.review_status,
                     r.title, r.body, r.source, r.sha256,
                     _attachments_json(records_dir, r),
+                    r.origin,
                 )
                 for r in records
             ],

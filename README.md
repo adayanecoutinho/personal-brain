@@ -120,7 +120,7 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | Tool | Purpose | Returns |
 |---|---|---|
 | `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period or review status. The query may be empty when a filter is given ([ADR 014](docs/adr/014-prefix-matching-and-filters.md)) | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
-| `read_entry(id)` | Read one full record | All fields plus `body`, and `attachments` (name, type and size of each original) |
+| `read_entry(id)` | Read one full record | All fields plus `body`, `attachments` (name, type and size of each original) and, when the record has one, `origin` (where the text came from; `source` stays the file path) |
 
 Search results also carry `has_original`. With `serve --writable` (only on `brain-public`), five more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md)). There is no edit, delete or list tool.
 

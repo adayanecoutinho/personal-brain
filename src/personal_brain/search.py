@@ -191,17 +191,21 @@ def read_entry(
 ) -> dict | None:
     """One full record by id, or None if it doesn't exist or is outside `domains`.
 
-    `attachments` lists the name, type and size of each original (ADR 018).
+    `attachments` lists the name, type and size of each original (ADR 018). `source` is the
+    file path of the record; `origin` is where the text came from, and is left out when the
+    record has none or it is not valid.
     """
     where, params = _domain_filter(domains)
     with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
         row = conn.execute(
             "SELECT r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.body,"
-            f" r.source, r.sha256, r.attachments FROM records r WHERE r.id = ?{where}",
+            f" r.source, r.sha256, r.attachments, r.origin FROM records r WHERE r.id = ?{where}",
             (record_id, *params),
         ).fetchone()
     if not row:
         return None
     entry = dict(row)
     entry["attachments"] = json.loads(entry["attachments"])
+    if entry["origin"] is None:
+        del entry["origin"]  # a record without an origin does not gain the field
     return entry

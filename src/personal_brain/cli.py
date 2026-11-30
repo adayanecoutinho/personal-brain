@@ -198,7 +198,9 @@ def main(argv: list[str] | None = None) -> int:
         cases = load_cases(args.cases)
         with tempfile.TemporaryDirectory() as tmp:
             records = args.records
-            if any("add_entry" in case for case in cases):
+            if any(
+                key in case for case in cases for key in ("add_entry", "attach_to", "track")
+            ):
                 # Write cases run on a temporary copy, never on the given folder (ADR 017).
                 records = apply_write_cases(args.records, cases, Path(tmp))
             db = Path(tmp) / "eval.db"

@@ -417,8 +417,8 @@ def test_public_writable_tools_and_annotations(tmp_path):
     server, *_ = _setup(tmp_path)
     tools = {t.name: t for t in asyncio.run(server.list_tools())}
     assert sorted(tools) == [
-        "add_entry", "attach_to_entry", "confirm_entry", "create_download_link", "create_upload_link", "read_entry",
-        "search",
+        "add_entry", "attach_to_entry", "confirm_entry", "create_download_link", "create_upload_link",
+        "open_items", "read_entry", "search", "set_item_status", "track_items",
     ]
     upload, download = tools["create_upload_link"], tools["create_download_link"]
     assert upload.annotations.read_only_hint is False and upload.annotations.destructive_hint is False

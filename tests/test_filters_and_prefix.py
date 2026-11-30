@@ -24,6 +24,8 @@ def test_invalid_filter_values_raise(db):
         search(db, "", date_from="05/2026")
     with pytest.raises(FilterError):
         search(db, "", review_status="maybe")
+    with pytest.raises(FilterError):
+        search(db, "", event_type="not-a-type")
 
 
 def test_prefix_finds_word_variants(db):

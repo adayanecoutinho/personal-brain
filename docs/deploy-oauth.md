@@ -84,7 +84,7 @@ The command prints the client id and the client secret once. Put both in the
 Claude connector's advanced settings. The server stores only a digest of the
 secret.
 
-## 5. Writes from chat (ADR 017, ADR 018, ADR 019)
+## 5. Writes from chat (ADR 017, ADR 018, ADR 019, ADR 020)
 
 Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
 mounts the data repository read-write at `/data/records`, and gets the
@@ -200,6 +200,18 @@ read scope of the record's domain, and it uses the same write lock as `add_entry
 - The log line is `attachment.attached ok`: no record reference, name, size or type.
 - Check a real attach with `git show --numstat HEAD`: the record must show added lines
   and `0` removed (an empty `attachments:` line is the one that may be replaced).
+
+### Tracking what was done
+
+`track_items(id, items, status="open", date=None)` and `set_item_status(id, items, status, date=None, note=None)` (ADR 020) keep a checklist of what was asked and whether it was done, next to a `prescription`, `exam`, `encounter` or `follow_up`. They need no new mount, flag or scope: they run only with `--writable`, they need the write scope and the read scope of the record's domain, and they use the same write lock as `add_entry`. `open_items(before=None)` is a read tool: it needs only the read scope, and it is also registered without `--writable`.
+
+- The tracked record is never touched. The checklist lives at `<domain>/tracking/<id>.md`, is created without overwriting, and is written as `confirmed` with `confirmed_at`. A second `track_items` on the same record appends items. Each write is one commit, `track <id>`.
+- `items` on `track_items` is a list of `{text, kind}` (kind: `medication`, `exam`, `referral` or `other`), 1 to 20 per call and at most 30 per record. `text` is one line of at most 200 characters and must not contain `|`. `status` and optional `date` apply to every new item; the date is stored only when `status` is `done`, never invented.
+- `set_item_status` addresses items by their 1-based position. Only those lines change (the marker and the optional `done:` and `note:` fields). The file keeps its line ending. The server checks its own diff before the commit. A `|` in a text or a note is refused.
+- `read_entry` of a tracked record also returns a `tracking` summary with the number of items in each state (`open`, `done`, `wont_do`). `review_status` is unchanged: a pending record with every item `done` is still `pending`.
+- Errors: `not_found`, `invalid_record`, `untrackable_type`, `too_many_items`, `invalid_item`, `item_not_found`, `invalid_status`, `invalid_date`, `insufficient_scope`, `commit_failed`.
+- The log lines are `tracking.created <code>` and `tracking.updated <code>`: no record reference, item text or note.
+- `pending` means the transcription has not been reviewed; `open` means the owner has not said the item was done. The two are not the same.
 
 ### Migrating existing originals
 

@@ -1,6 +1,6 @@
 # 020. Tracking what was done: a checklist next to the record
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Amends:** [ADR 011](011-domains-and-scopes.md) (a new event type, `tracking`), [ADR 017](017-writes-from-chat.md) (two more write tools)
 - **Builds on:** [ADR 002](002-git-repository-as-source-of-truth.md) (one commit per change), [ADR 005](005-pending-before-confirmed.md) (pending before confirmed), [ADR 012](012-invalid-records-degrade-gracefully.md) (error codes), [ADR 019](019-attach-to-existing-record.md) (byte-preserving edits)

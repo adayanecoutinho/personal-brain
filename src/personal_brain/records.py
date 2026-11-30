@@ -19,7 +19,7 @@ import yaml
 
 # Each domain declares its own event types. Adding a domain is a deliberate change.
 DOMAIN_EVENT_TYPES: dict[str, frozenset[str]] = {
-    "health": frozenset({"encounter", "exam", "prescription", "medication_use", "follow_up"}),
+    "health": frozenset({"encounter", "exam", "prescription", "medication_use", "follow_up", "tracking"}),
     "training": frozenset({"methodology", "rule", "restriction"}),
 }
 DOMAINS = frozenset(DOMAIN_EVENT_TYPES)
@@ -64,6 +64,21 @@ class Record:
     attachments: tuple[str, ...] = ()
     origin: str | None = None  # where the text came from (the writer's `source`); None when absent or invalid
     origin_invalid: bool = False  # the field exists but is not one line of text (non-fatal, ADR 012)
+    tracks: str | None = None  # id of the record this checklist follows (tracking only, ADR 020)
+
+
+
+def _read_tracks(meta: dict, event_type: str, source: str) -> str | None:
+    """The `tracks` field: required and an id on a tracking record, otherwise ignored."""
+    if event_type != "tracking":
+        return None
+    raw = meta.get("tracks")
+    if raw in (None, ""):
+        raise RecordError("missing_fields", source, "missing required fields: tracks")
+    tracks = str(raw)
+    if not ID_PATTERN.match(tracks):
+        raise RecordError("invalid_id", source, f"invalid tracks {tracks!r}")
+    return tracks
 
 
 def _read_origin(meta: dict) -> tuple[str | None, bool]:
@@ -134,6 +149,7 @@ def parse_record(text: str, source: str) -> Record:
         raise RecordError("unknown_review_status", source, f"unknown review_status {review_status!r}")
     if not DATE_PATTERN.match(date):
         raise RecordError("invalid_date", source, "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    tracks = _read_tracks(meta, event_type, source)
     raw_attachments = meta.get("attachments")
     if raw_attachments is None:
         attachments: tuple[str, ...] = ()
@@ -157,6 +173,7 @@ def parse_record(text: str, source: str) -> Record:
         attachments=attachments,
         origin=origin,
         origin_invalid=origin_invalid,
+        tracks=tracks,
     )
 
 
@@ -262,6 +279,11 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
             errors.append(
                 RecordError("invalid_origin", source, "origin must be one line of text", fatal=False)
             )
+        if record.event_type == "tracking":
+            from .tracking import parse_checklist
+
+            _items, item_errors = parse_checklist(record.body, source)
+            errors.extend(item_errors)
         record, attachment_errors = check_attachments(root, record)
         errors.extend(attachment_errors)
         records.append(record)

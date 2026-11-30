@@ -14,7 +14,8 @@ from pathlib import Path
 
 import yaml
 
-from .search import search
+from .records import DOMAINS
+from .search import open_items, search
 
 # Fictional originals for write cases (ADR 018). Bytes only need a real signature.
 FICTIONAL_FILES: dict[str, bytes] = {
@@ -51,11 +52,12 @@ def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Pa
 
     Each case with `add_entry` adds one record through the real writer (with an
     optional fictional original) and then expects that record in its search. A case with
-    `attach_to` adds a fictional original to an existing record (ADR 019).
+    `attach_to` adds a fictional original to an existing record (ADR 019). A case with
+    `track` creates or extends a checklist, optionally marks items, and may later
+    check `open_items` (ADR 020).
     Returns the repository root to index.
     """
     from .gitrepo import GitRepo
-    from .records import DOMAINS
     from .refresh import IndexRefresher
     from .uploads import UploadStore
     from .writes import Writer
@@ -91,19 +93,58 @@ def apply_write_cases(records_dir: Path, cases: list[dict], workdir: Path) -> Pa
                 raise ValueError(f"write case {case['id']} failed: {result['error']}")
             case["expected_ids"] = [attach["id"]]
             continue
+        added_id = None
         spec = case.get("add_entry")
-        if not spec:
-            continue
-        spec = {key: str(value) for key, value in spec.items()}  # YAML may parse dates
-        kind = spec.pop("attachment", None)
-        upload_ids = [stage_fictional(spec["domain"], kind)] if kind else []
-        result = writer.add_entry(
-            **spec, attachments=upload_ids, write_domains=sorted(DOMAINS), subject=EVAL_SUBJECT
+        if spec:
+            spec = {key: str(value) for key, value in spec.items()}  # YAML may parse dates
+            kind = spec.pop("attachment", None)
+            upload_ids = [stage_fictional(spec["domain"], kind)] if kind else []
+            result = writer.add_entry(
+                **spec, attachments=upload_ids, write_domains=sorted(DOMAINS), subject=EVAL_SUBJECT
+            )
+            if "error" in result:
+                raise ValueError(f"write case {case['id']} failed: {result['error']}")
+            case["expected_ids"] = [result["id"]]
+            added_id = result["id"]
+        track = case.get("track")
+        if track:
+            apply_track_case(writer, case, track, track.get("id") or added_id)
+    return root
+
+
+def apply_track_case(writer, case: dict, track: dict, record_id: str | None) -> None:
+    """Run track_items and an optional then_set for one eval case."""
+    if not record_id:
+        raise ValueError(f"write case {case['id']} failed: not_found")
+    result = writer.track_items(
+        record_id,
+        track["items"],
+        status=track.get("status", "open"),
+        date=track.get("date"),
+        read_domains=sorted(DOMAINS),
+        write_domains=sorted(DOMAINS),
+    )
+    if "error" in result:
+        raise ValueError(f"write case {case['id']} failed: {result['error']}")
+    then = track.get("then_set")
+    if then:
+        result = writer.set_item_status(
+            record_id,
+            then["items"],
+            then["status"],
+            date=then.get("date"),
+            note=then.get("note"),
+            read_domains=sorted(DOMAINS),
+            write_domains=sorted(DOMAINS),
         )
         if "error" in result:
             raise ValueError(f"write case {case['id']} failed: {result['error']}")
-        case["expected_ids"] = [result["id"]]
-    return root
+    for group in case.get("open_items", {}).values():
+        if not isinstance(group, list):
+            continue
+        for item in group:
+            if isinstance(item, dict) and not item.get("id"):
+                item["id"] = record_id
 
 
 def run_case(db: Path, case: dict) -> CaseResult:
@@ -153,6 +194,10 @@ def run_case(db: Path, case: dict) -> CaseResult:
     if forbidden and any(r["event_type"] in forbidden for r in results):
         reasons.append("forbidden_type")
 
+    open_spec = case.get("open_items")
+    if open_spec:
+        reasons.extend(_check_open_items(db, case.get("scope"), open_spec))
+
     return CaseResult(
         id=case["id"],
         category=case["category"],
@@ -161,6 +206,33 @@ def run_case(db: Path, case: dict) -> CaseResult:
         reasons=reasons,
         reciprocal_rank=reciprocal_rank,
     )
+
+
+def _check_open_items(db: Path, scope, spec: dict) -> list[str]:
+    """Compare open_items with the expected and forbidden items of an eval case."""
+    got = open_items(db, scope, before=spec.get("before"))
+    if isinstance(got, dict) and "error" in got:
+        return ["open_items_error"]
+    reasons: list[str] = []
+    got_keys = {(item["id"], item["position"]) for item in got}
+    got_by_key = {(item["id"], item["position"]): item for item in got}
+    for expected in spec.get("expected", []):
+        if "id" not in expected:
+            continue
+        key = (expected["id"], expected["position"])
+        if key not in got_keys:
+            reasons.append("missing_open_item")
+            continue
+        match = got_by_key[key]
+        if any(expected.get(field) and match[field] != expected[field] for field in ("text", "kind")):
+            reasons.append("wrong_open_item")
+    for forbidden in spec.get("forbidden", []):
+        if "id" not in forbidden:
+            continue
+        if (forbidden["id"], forbidden["position"]) in got_keys:
+            reasons.append("unexpected_open_item")
+            break
+    return reasons
 
 
 def evaluate(db: Path, cases: list[dict]) -> dict:

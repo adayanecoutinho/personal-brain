@@ -33,6 +33,8 @@ ATTACHMENT_UPLOADED = "attachment.uploaded"
 ATTACHMENT_REJECTED = "attachment.rejected"
 ATTACHMENT_DOWNLOADED = "attachment.downloaded"
 UPLOADS_PURGE_FAILED = "uploads.purge_failed"
+TRACKING_CREATED = "tracking.created"
+TRACKING_UPDATED = "tracking.updated"
 
 _MARK = "_personal_brain_events"
 REF_HEX_CHARS = 16

@@ -1,14 +1,25 @@
 from pathlib import Path
 
 from personal_brain.cli import main
-from personal_brain.evaluation import evaluate, is_passing, load_cases, run_case
+from personal_brain.evaluation import (
+    apply_write_cases,
+    evaluate,
+    is_passing,
+    load_cases,
+    run_case,
+)
+from personal_brain.index import build_index
 from personal_brain.search import search
 
 CASES = Path(__file__).resolve().parent.parent / "eval" / "cases.fictional.yaml"
 
 
-def test_fictional_set_passes_every_gating_case(db):
-    report = evaluate(db, load_cases(CASES))
+def test_fictional_set_passes_every_gating_case(tmp_path, examples_dir):
+    cases = load_cases(CASES)
+    records = apply_write_cases(examples_dir, cases, tmp_path)
+    db = tmp_path / "eval.db"
+    build_index(records, db)
+    report = evaluate(db, cases)
     assert report["scope_violations"] == 0
     assert report["gating_passed"] == report["gating_cases"]
     assert is_passing(report)

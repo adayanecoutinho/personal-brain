@@ -31,6 +31,7 @@ REQUIRED_FIELDS = ("id", "event_type", "date", "review_status", "title")
 DATE_PATTERN = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 ATTACHMENTS_FOLDER = "attachments"
+ORIGIN_MAX_CHARS = 200  # same limit as the writer's `source`
 
 
 class RecordError(ValueError):
@@ -61,6 +62,24 @@ class Record:
     source: str
     sha256: str
     attachments: tuple[str, ...] = ()
+    origin: str | None = None  # where the text came from (the writer's `source`); None when absent or invalid
+    origin_invalid: bool = False  # the field exists but is not one line of text (non-fatal, ADR 012)
+
+
+def _read_origin(meta: dict) -> tuple[str | None, bool]:
+    """The `origin` field as (value, invalid). Absent gives (None, False)."""
+    if "origin" not in meta or meta["origin"] is None:
+        return None, False
+    value = meta["origin"]
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value.strip()) > ORIGIN_MAX_CHARS
+        or len(value.splitlines()) != 1
+        or not all(ch.isprintable() for ch in value)
+    ):
+        return None, True
+    return value.strip(), False
 
 
 def _split_front_matter(text: str, source: str) -> tuple[dict, str]:
@@ -123,6 +142,8 @@ def parse_record(text: str, source: str) -> Record:
     else:
         attachments = (str(raw_attachments),)  # reported as invalid_attachment by the caller
 
+    origin, origin_invalid = _read_origin(meta)
+
     return Record(
         id=record_id,
         domain=domain,
@@ -134,6 +155,8 @@ def parse_record(text: str, source: str) -> Record:
         source=source,
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         attachments=attachments,
+        origin=origin,
+        origin_invalid=origin_invalid,
     )
 
 
@@ -235,6 +258,10 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
             )
             continue
         seen[record.id] = source
+        if record.origin_invalid:
+            errors.append(
+                RecordError("invalid_origin", source, "origin must be one line of text", fatal=False)
+            )
         record, attachment_errors = check_attachments(root, record)
         errors.extend(attachment_errors)
         records.append(record)

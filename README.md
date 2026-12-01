@@ -1,50 +1,102 @@
 # Personal Brain
 
-**A personal memory MCP server where every answer cites its source.**
-
-My AI assistants (Claude, ChatGPT and others) don't share a trusted memory, and when they answer from my notes they rarely say where the answer came from. Personal Brain is a small, self-hosted service that gives any MCP client read access to my personal records. Every result carries the record id, its source file, a content hash and a review status, so the assistant can cite it and I can verify it.
-
-The first domain is **health records**: consultations, exams, prescriptions, medication use and follow-ups. It's a domain where a wrong or invented answer is worse than no answer. Other domains, such as training methodology, live side by side, and each client only sees the domains it was granted ([ADR 011](docs/adr/011-domains-and-scopes.md)).
+**A self-hosted MCP server that gives AI assistants a sourced, verifiable memory of my health records.**
 
 [![ci](https://github.com/adayanecoutinho/personal-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/adayanecoutinho/personal-brain/actions/workflows/ci.yml)
 
-> **Status:** early development (phase 1 of 4). This repository contains code and **fictional data only**. Real records live in a private Git repository on my own server and never touch GitHub ([ADR 009](docs/adr/009-public-code-private-data.md)).
+> **Status:** in personal use since November 2026, from the phone and the desktop. This repository holds the code and **fictional data only**. Real records live in a private Git repository on my own server and never touch GitHub ([ADR 009](docs/adr/009-public-code-private-data.md)).
 
-## What makes it different
+## The problem
 
-- **Sourced answers.** Every search result returns `source` and `sha256`. The tool description instructs the client to cite them.
-- **Pending is not a fact.** Anything an AI extracts (say, from a photo of a prescription) is stored as `pending` until I confirm it. Pending records are flagged on every result ([ADR 005](docs/adr/005-pending-before-confirmed.md)).
-- **Prescribed is not taken.** A prescription and the actual medication use are separate records ([ADR 004](docs/adr/004-markdown-yaml-records.md)).
-- **No invented dates.** A record dated `2026-03` keeps month precision; nothing fills in a day.
+My medical history was spread across paper prescriptions, PDFs and notes. When I asked an AI assistant about it, I got one of two bad outcomes: it knew nothing, or it answered confidently from text I couldn't trace. In health, an invented answer is worse than no answer. A misread dose presented as fact can hurt someone.
+
+I wanted to ask from my phone, "what did the dermatologist prescribe in March, and did I ever do the blood test she asked for?", and get an answer that:
+- cites the exact record and file it came from;
+- says when that record is an unreviewed transcription;
+- works with the computer off, from any assistant I use;
+- never puts my health data on someone else's platform just to store it.
+
+## What I built
+
+A small Python service that speaks the [Model Context Protocol](https://modelcontextprotocol.io). Claude (desktop and mobile) and other MCP clients connect to it and can search, read and, with my approval in the conversation, add records.
+
+- **Every answer is traceable.** Each result carries the record `id`, the `source` file, a `sha256` of its content and its `review_status`. The tool descriptions tell the client to cite them.
+- **Pending is not a fact.** Anything an AI extracts, such as the text of a photographed prescription, is saved as `pending` until I confirm it against the original. The original photo or PDF is stored next to the record ([ADR 005](docs/adr/005-pending-before-confirmed.md), [ADR 018](docs/adr/018-attachments.md)).
+- **Prescribed is not done.** A prescription records what the doctor asked for. A separate checklist records what I actually did, without editing the transcription ([ADR 020](docs/adr/020-tracking-what-was-done.md)).
+- **No invented dates.** A record dated `2026-03` keeps month precision. Nothing fills in a day.
 - **Least privilege per client.** Records are grouped by domain (`health`, `training`, ...). A client scoped to `training` never sees health records, not even whether they exist ([ADR 011](docs/adr/011-domains-and-scopes.md)).
-- **Read-only first, private by default.** Two read tools only, a read-only database connection, and no record content or query terms in logs ([ADR 006](docs/adr/006-read-only-tools-first.md), [ADR 007](docs/adr/007-no-content-in-logs.md)).
+- **Private by default.** No record content, query term or token ever reaches the logs, and CI proves it on every push ([ADR 007](docs/adr/007-no-content-in-logs.md)).
+
+### A typical flow, from the phone
+
+1. I photograph a prescription and send it in the chat.
+2. The assistant extracts the fields and calls `add_entry`. The record is saved as `pending`, in one Git commit.
+3. The assistant opens a one-time upload link, and the original photo is attached to the record.
+4. I compare the transcription with the photo and say "confirmed". `confirm_entry` flips the status.
+5. The assistant proposes a checklist of what the prescription asks for. I approve it, and `track_items` saves it. Weeks later I say "I did the blood test", and only that item changes.
+6. Months later, "what is still open?" returns the open items, each with the record it came from.
+
+## Key decisions
+
+The full reasoning is in 20 ADRs in [docs/adr](docs/adr/). The ones that shaped the system:
+
+| Decision | Why | ADR |
+|---|---|---|
+| A Git repository of Markdown + YAML files is the source of truth; the search index is disposable | Every change is a commit I can read and revert. The index can be deleted and rebuilt at any time | [002](docs/adr/002-git-repository-as-source-of-truth.md) |
+| Keyword search (SQLite FTS5) before embeddings | A measured baseline first. The eval keeps the paraphrase cases that keyword search fails, as the bar any semantic search must beat | [003](docs/adr/003-sqlite-fts5-index.md), [013](docs/adr/013-evaluation.md) |
+| Read-only tools first, writes only after the read path was proven | Writes to health data are the riskiest feature, so they came last, each as one commit | [006](docs/adr/006-read-only-tools-first.md), [017](docs/adr/017-writes-from-chat.md) |
+| SSH tunnel before OAuth; nothing public until real authentication existed | Health data never sat on the internet behind a weak gate | [008](docs/adr/008-tunnel-before-oauth.md), [015](docs/adr/015-oauth-with-github-login.md) |
+| Two services from one image: a private read-only one and a public one with OAuth and writes | The private service physically cannot write. Only one service has a write path to review | [015](docs/adr/015-oauth-with-github-login.md), [017](docs/adr/017-writes-from-chat.md) |
+| Invalid records degrade gracefully | One broken file returns an error code and never hides the rest of the history | [012](docs/adr/012-invalid-records-degrade-gracefully.md) |
+| Byte-preserving edits, with the server checking its own diff before each commit | A tool that appends or ticks a checkbox can never reformat or rewrite what I wrote | [019](docs/adr/019-attach-to-existing-record.md), [020](docs/adr/020-tracking-what-was-done.md) |
+
+## Results
+
+- **Retrieval, measured on every push:** 31/31 gating cases, 0 scope violations and an MRR of 0.981 on the fictional evaluation set. The same eval runs on the server against a private set built from my real questions ([Evaluation](#evaluation)).
+- **Known limit:** true synonyms ("stomach doctor" for gastroenterology) still fail, 0/3. They stay in the eval as the evidence any move to semantic search has to beat.
+- **Restore tested with the real data:** the encrypted off-site backup was restored into an isolated environment, and every file matched by `sha256`. It took 64 seconds for 55.8 MB, from download to a rebuilt index.
+- **Operations:** a public availability check every 5 minutes, with an email alert. A failure test proved the alert arrives. Rollback, login and restore procedures are in the [runbook](docs/runbook.md).
+- **Privacy checks in CI:** a canary test sends random terms through the tools and fails if any of them shows up in the logs. A secret scan runs on every push.
+
+## What I would do differently
+
+- **Write the evaluation set on day one.** The eval caught a real regression during the checklist feature (a checklist outranked the record it tracks), but it came after the first tools. With it from the start, every search change would have had a number from the first commit.
+- **Design the write path with byte-level checks from the start.** Byte-preserving edits arrived in ADR 019. Earlier writes only created files, so it was safe, but retrofitting the rule cost a review cycle.
+- **Plan human verification outside the AI.** If the assistant is the only window into the data, I can't catch it when it's wrong. A read-only file view for the owner came late; it should be part of the first design.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph clients[MCP clients]
-        CD[Claude Desktop / Code]
+        CD[Claude Desktop]
         CM[Claude mobile]
-        GPT[ChatGPT]
+        OT[Other MCP clients]
     end
 
     subgraph server[My server]
-        MCP[personal-brain<br/>MCP server]
-        IDX[(SQLite FTS5<br/>index)]
-        REPO[(Git repository<br/>records as Markdown + YAML)]
-        BK[Encrypted off-site<br/>backup]
+        PRIV[brain-private<br/>read-only, no auth]
+        PUB[brain-public<br/>OAuth, writes]
+        IDX[(SQLite FTS5 index<br/>rebuilt at start)]
+        REPO[(Private Git repository<br/>Markdown + YAML + originals)]
+        BK[Encrypted off-site<br/>backup, restic]
+        UP[Uptime check<br/>every 5 min]
     end
 
-    CD -- "tunnel (phase 2)" --> MCP
-    CM -- "OAuth (phase 3)" --> MCP
-    GPT -- "OAuth (phase 3)" --> MCP
-    MCP -- "read-only queries" --> IDX
-    REPO -- "build (atomic swap)" --> IDX
-    REPO -- "restic" --> BK
+    GH[GitHub login]
+
+    CD -- "SSH tunnel" --> PRIV
+    CM -- "HTTPS + OAuth" --> PUB
+    OT -- "HTTPS + OAuth" --> PUB
+    PUB -. "identity" .-> GH
+    PRIV -- "read-only mount" --> REPO
+    PUB -- "one commit per write" --> REPO
+    REPO -- "build" --> IDX
+    REPO -- "scheduled" --> BK
+    UP -- "health + 401 check" --> PUB
 ```
 
-The Git repository is the source of truth. The index is derived: it can be deleted and rebuilt from the records at any time. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+The Git repository is the source of truth. The index is derived, and both services rebuild their own at start. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start
 
@@ -138,12 +190,14 @@ Search results also carry `has_original`. `open_items` lists checklist items tha
 
 ## Roadmap
 
-| Phase | Scope | Exit criterion |
+| Phase | Scope | State |
 |---|---|---|
-| 1 | Record format, index, read tools, tests, CI; data repository and off-site backup on the server, restore proven | Restore from off-site backup in an isolated environment passes before any real data is migrated |
-| 2 | Read access from Claude Desktop through a tunnel; evaluation with a fixed question set | A real question is answered citing the right record; evaluation results published (fictional set) |
-| 3 | OAuth (GitHub login, single user) and mobile clients | A question asked on the phone, with no computer on, returns a sourced answer; no token, no access |
-| 4 | Capture: add records from chat as `pending`, confirm from chat, upload the original photo through a one-time link | A photographed prescription becomes a pending record with its evidence; it is never shown as fact before confirmation |
+| 1 | Record format, index, read tools, tests, CI; data repository and off-site backup, restore proven before any real data | done |
+| 2 | Read access from Claude Desktop through an SSH tunnel; evaluation with a fixed question set | done |
+| 3 | OAuth (GitHub login, single user) and mobile clients | done |
+| 4 | Capture from chat: pending records, confirmation, originals through one-time links, checklists of what was done | done |
+| 5 | Operations: uptime alert, restore test with real data, runbook | done |
+| Next | A read-only web view for the owner; the training domain with real data; semantic search only if it beats the keyword baseline on the eval | planned |
 
 ## Operations
 

@@ -96,7 +96,6 @@ on `127.0.0.1` or `localhost`.
 
 Operations note: re-creating the Coolify File Storage for /data/records on the private service can put the mount back to read-write. The check is in the [runbook](runbook.md#5-lessons-learned).
 
-
 ### One-time ownership change of the data repository
 
 The process runs as uid 10001 and commits with the `git` CLI, so the data

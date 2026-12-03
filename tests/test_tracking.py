@@ -629,3 +629,18 @@ def test_set_item_status_on_an_item_with_no_text(tmp_path):
     assert items[0].text == "" and items[0].status == "done" and items[0].date == "2026-05-11"
     assert items[1].position == 2 and items[1].text == "Blood panel in three months"
     assert _set(writer, record_id, items=[2], status="wont_do") != {"error": "item_not_found"}
+
+
+def test_open_item_with_no_text_is_listed_by_open_items(tmp_path):
+    writer, root, _repo, db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer, title="Fictional empty open spray")
+    created = _track(writer, record_id, items=ITEMS)
+    path = root / created["source"]
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("- [ ] Vitamin D 2,000 IU daily (medication)", "- [ ]"), encoding="utf-8")
+    writer.refresher.rebuild()
+    found = [item for item in open_items(db) if item["id"] == record_id]
+    assert [(item["position"], item["text"], item["kind"]) for item in found] == [
+        (1, "", "other"),
+        (2, ITEMS[1]["text"], "exam"),
+    ]

@@ -158,7 +158,9 @@ def create_server(
             "Search personal records by keywords, optionally within one domain "
             "(for example 'health' or 'training'). Optional filters: date_from and "
             "date_to (YYYY, YYYY-MM or YYYY-MM-DD; a record with a partial date matches "
-            "when its period overlaps), review_status ('pending' or 'confirmed') and event_type. Tracking checklists are left out unless event_type is 'tracking'. "
+            "when its period overlaps), review_status ('pending' or 'confirmed') and "
+            "event_type. Tracking checklists are left out unless event_type is "
+            "'tracking'. "
             "The query may be empty when a filter is given: results are then listed "
             f"newest first.{scope_note} {PENDING_NOTE}"
         ),

@@ -590,3 +590,42 @@ def test_tracks_that_do_not_match_the_requested_id_is_invalid_record(tmp_path):
     assert _set(writer, record_id, items=[1], status="done") == {"error": "invalid_record"}
     assert path.read_bytes() == mutated
     assert before != mutated
+
+
+# --- an item line with no text (ADR 020, section 6) -------------------------------------
+
+def test_marker_with_no_text_is_an_item_with_or_without_trailing_space():
+    body_bare = "- [x]\n- [ ] Fictional follow-up call (other)\n"
+    body_space = "- [x] \n- [ ] Fictional follow-up call (other)\n"
+    bare, bare_errors = parse_checklist(body_bare)
+    spaced, spaced_errors = parse_checklist(body_space)
+    assert bare_errors == spaced_errors == []
+    assert [(i.position, i.text, i.status) for i in bare] == [
+        (1, "", "done"),
+        (2, "Fictional follow-up call", "open"),
+    ]
+    assert [(i.position, i.text, i.status) for i in spaced] == [(i.position, i.text, i.status) for i in bare]
+
+
+def test_marker_glued_to_text_is_not_an_item():
+    items, errors = parse_checklist("- [x]Fictional glued text\n- [ ] Fictional item (other)\n")
+    assert errors == []
+    assert [(i.position, i.text) for i in items] == [(1, "Fictional item")]
+
+
+def test_set_item_status_on_an_item_with_no_text(tmp_path):
+    writer, root, _repo, _db = make_writer(tmp_path)
+    record_id, _source = _fresh(writer, title="Fictional empty line spray")
+    created = _track(writer, record_id, items=ITEMS)
+    path = root / created["source"]
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("- [ ] Vitamin D 2,000 IU daily (medication)", "- [ ]"), encoding="utf-8")
+    result = _set(writer, record_id, items=[1], status="done", date="2026-05-11", note="fictional")
+    assert "error" not in result
+    raw = path.read_text(encoding="utf-8")
+    assert "- [x] | done: 2026-05-11 | note: fictional" in raw
+    items, errors = parse_checklist(parse_record(raw, created["source"]).body)
+    assert errors == []
+    assert items[0].text == "" and items[0].status == "done" and items[0].date == "2026-05-11"
+    assert items[1].position == 2 and items[1].text == "Blood panel in three months"
+    assert _set(writer, record_id, items=[2], status="wont_do") != {"error": "item_not_found"}

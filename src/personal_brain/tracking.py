@@ -33,7 +33,9 @@ TITLE_MAX_CHARS = 120
 DEFAULT_KIND = "other"
 
 # A checklist line: `- [marker] text (kind)` plus optional `| done:` and `| note:` fields.
-_ITEM_LINE = re.compile(r"^(-[ \t]*\[)([^\]]*)(\][ \t]+)(.*)$")
+# A marker with no text (`- [x]`, with or without trailing spaces) is still an item, so a
+# trailing space never shifts the positions of the items after it. `- [x]text` is not one.
+_ITEM_LINE = re.compile(r"^(-[ \t]*\[)([^\]]*)(\](?:[ \t]+|$))(.*)$")
 _KIND_TAIL = re.compile(r"^(.*?)\s+\((" + "|".join(sorted(ITEM_KINDS)) + r")\)\s*$")
 _FIELD_SEP = re.compile(r"[ \t]*\|[ \t]*")
 _LINES = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
@@ -372,7 +374,9 @@ def editable_shape(line: str) -> tuple[str, str, str, tuple[str, ...]] | None:
     others = tuple(
         parts[i] + parts[i + 1] for i in range(1, len(parts), 2) if _field_name(parts[i + 1]) is None
     )
-    return match.group(1), match.group(3) + parts[0], _ending(line), others
+    # Trailing spaces after the text are not part of the shape: adding a field to an item
+    # with no text puts the separator right after the marker.
+    return match.group(1), (match.group(3) + parts[0]).rstrip(" \t"), _ending(line), others
 
 
 def replace_item_lines(text: str, edits: dict[int, tuple[str, str | None, str | None]]) -> str:

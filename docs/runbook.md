@@ -216,19 +216,68 @@ repository grows.
 **Bringing a restored repository back to production** (only when production
 really lost data):
 
+**Commits made after the snapshot are lost by the restore.** The restored
+repository stops at the snapshot. Every record written in production after it
+exists only in the damaged folder. Recover those commits from that folder (step
+6) before the service writes again.
+
 1. Stop `<public service>`, the only service that writes. `<private service>`
-   mounts the repository read-only and can stay up.
-2. Move the damaged folder aside; do not delete it until the new one is checked.
+   mounts the repository read-only and can stay up until step 8.
+2. Move the damaged folder aside to `<moved-aside folder>`. Do not delete it
+   until step 6 is checked: it holds the only copy of the commits made after the
+   snapshot. If it still reads, write down its `HEAD` as `<old HEAD>`, as the
+   service user (`GIT_OPTIONAL_LOCKS=0 git -C <moved-aside folder> rev-parse
+   HEAD`).
 3. Put the restored repository in place, with its `.git` folder.
 4. `chown -R 10001 <data repository>`. The process runs as uid 10001 and commits
    with `git`, so the repository must belong to it.
 5. As the service user, with `GIT_OPTIONAL_LOCKS=0`: `git status` prints nothing
-   and `rev-parse HEAD` is the commit you expect. `find <data repository> -not
-   -user 10001` prints nothing.
-6. Start `<public service>`. The index is rebuilt on start. Check
-   `/health`, `POST /mcp` without a token (`401`) and that both services are
-   `healthy`.
-7. The data repository has no remote and never goes to GitHub
+   and `rev-parse HEAD` is the commit you expect. Write it down as
+   `<restored HEAD>`. `find <data repository> -not -user 10001` prints nothing.
+6. Recover the commits made after the snapshot. Run every command as the service
+   user (uid 10001), never as root, so new objects and refs stay owned by uid
+   10001:
+
+   ```
+   cd <data repository>
+   export GIT_OPTIONAL_LOCKS=0
+   git fetch <moved-aside folder> HEAD     # no remote is added
+   git log --oneline HEAD..FETCH_HEAD      # the commits the snapshot lacks
+   git merge --ff-only FETCH_HEAD
+   ```
+
+   - If `git log` prints nothing, nothing was lost; go to step 7.
+   - If `--ff-only` refuses, the restored `HEAD` is not an ancestor of the old
+     one. Cherry-pick the listed commits, oldest first
+     (`git cherry-pick <commit>...`). Give git the same committer identity the
+     service uses if it asks for one.
+   - If the moved-aside folder is too damaged to fetch from, try
+     `git -C <moved-aside folder> bundle create <file> HEAD` and fetch from the
+     bundle (`git fetch <file> HEAD`). If that fails too, copy the lost record
+     files from its working tree and commit them as the service user.
+
+   Then check:
+   - `git merge-base --is-ancestor <restored HEAD> HEAD` succeeds: the restored
+     history is kept;
+   - after a fast-forward, `git merge-base --is-ancestor <old HEAD> HEAD`
+     succeeds: every lost commit is back;
+   - after a cherry-pick, `git cherry HEAD FETCH_HEAD` prints no line starting
+     with `+`;
+   - `git fsck --full` reports nothing and `git status` prints nothing;
+   - `find <data repository> -not -user 10001` still prints nothing.
+
+   Only after these checks may `<moved-aside folder>` be deleted.
+7. Restart the systemd unit that serves the read-only SFTP view of the data
+   repository. Its bindfs mount keeps following the folder that was moved aside
+   until it restarts. The unit name and its install notes live in the private
+   ops repository. Check that the SFTP view lists the restored files, including
+   the recovered ones.
+8. Start `<public service>` and restart `<private service>`. If its mount of
+   the data repository is a folder on the host, it may still follow the folder
+   that was moved aside; a restart is harmless for a read-only service. The
+   index is rebuilt on start. Check `/health`, `POST /mcp` without a token
+   (`401`) and that both services are `healthy`.
+9. The data repository has no remote and never goes to GitHub
    ([ADR 009](adr/009-public-code-private-data.md)). The backup is its only
    second copy; take a fresh backup after the restore.
 

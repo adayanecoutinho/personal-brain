@@ -209,6 +209,80 @@ def test_token_routes_are_rate_limited_by_prefix(prefix):
     assert http.get("/health").status_code == 200
 
 
+async def _ok_app(scope, receive, send):
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b""})
+
+
+@pytest.mark.parametrize("path", ["/revoke", "/oauth/consent", "/authorize", "/oauth/github/callback"])
+def test_revoke_consent_and_login_routes_are_rate_limited(path):
+    http = TestClient(RateLimitMiddleware(_ok_app, max_requests=2))
+    send = http.post if path == "/revoke" else http.get
+    assert [send(path).status_code for _ in range(3)] == [200, 200, 429]
+
+
+def test_basic_credentials_count_as_the_client_bucket_only_with_the_right_secret():
+    import base64
+
+    seen = []
+
+    def is_authentic(client_id, secret):
+        seen.append((client_id, secret))
+        return (client_id, secret) == ("fictional-client", "right-secret")
+
+    http = TestClient(RateLimitMiddleware(_ok_app, max_requests=2, is_authentic_client=is_authentic))
+
+    def post(secret):
+        raw = base64.b64encode(f"fictional-client:{secret}".encode()).decode()
+        return http.post(
+            "/token",
+            content=b"grant_type=refresh_token",
+            headers={"Authorization": f"Basic {raw}", "Content-Type": "application/x-www-form-urlencoded"},
+        ).status_code
+
+    assert [post("wrong-secret") for _ in range(3)] == [200, 200, 429]
+    assert [post("right-secret") for _ in range(3)] == [200, 200, 429]
+    assert ("fictional-client", "right-secret") in seen
+
+
+def test_rate_limit_refuses_a_streamed_body_over_16_kib_without_content_length():
+    import asyncio
+
+    from personal_brain.auth.middleware import MAX_FORM_BYTES
+
+    sent = []
+    chunks = [b"a" * 8192, b"a" * 8192, b"a" * 8192]
+
+    async def receive():
+        body = chunks.pop(0)
+        return {"type": "http.request", "body": body, "more_body": bool(chunks)}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http", "method": "POST", "path": "/token", "client": ("127.0.0.1", 50000),
+        "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
+    }
+    asyncio.run(RateLimitMiddleware(_ok_app)(scope, receive, send))
+    assert 3 * 8192 > MAX_FORM_BYTES
+    assert sent[0]["status"] == 413
+
+
+def test_idle_rate_limit_buckets_are_dropped(monkeypatch):
+    from personal_brain.auth import middleware
+
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "monotonic", lambda: now[0])
+    limiter = RateLimitMiddleware(_ok_app, window_seconds=60)
+    for n in range(middleware.MAX_IDLE_BUCKETS):
+        assert limiter._allow((f"fictional-peer-{n}", "/authorize"))
+    now[0] += 61  # every bucket so far is idle
+    assert limiter._allow(("fictional-peer-new", "/authorize"))
+    assert limiter._allow(("fictional-peer-newer", "/authorize"))
+    assert len(limiter._hits) <= 2
+
+
 def test_multipart_never_uses_a_temp_file_outside_the_uploads_volume(tmp_path, monkeypatch):
     import tempfile
 

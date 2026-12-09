@@ -71,7 +71,7 @@ def _client_app(tmp_path: Path, db: Path, github: FakeGitHubIdentity | None = No
     config = _config(tmp_path)
     identity = github or FakeGitHubIdentity(ALLOWED_ID)
     server, provider = build_authenticated_server(db, config, domains, github=identity)
-    app = wrap_app(server.streamable_http_app(), config.token_pepper)
+    app = wrap_app(server.streamable_http_app(), config.token_pepper, provider.store)
     return TestClient(app, base_url=PUBLIC_URL), provider, identity, config
 
 
@@ -736,6 +736,27 @@ def test_check_deploy_rejects_unknown_stage(tmp_path):
         module.main(["--stage", "nope", str(root / "docker-compose.example.yml")])
 
 
+def test_example_compose_requires_forwarded_allow_ips_without_a_default():
+    root, module = _load_check_deploy()
+    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
+    value = compose["services"]["brain-public"]["environment"]["FORWARDED_ALLOW_IPS"]
+    assert value.startswith("${PROXY_SUBNET:?")  # compose refuses to start without it
+    assert module.warnings(compose) == []
+
+
+def test_check_deploy_warns_when_forwarded_allow_ips_is_missing(tmp_path, capsys):
+    root, module = _load_check_deploy()
+    text = (root / "docker-compose.example.yml").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines(keepends=True) if "FORWARDED_ALLOW_IPS:" not in line]
+    path = tmp_path / "no-forwarded.yml"
+    path.write_text("".join(lines), encoding="utf-8")
+    assert module.main([str(path)]) == 0  # a warning, not a failure
+    assert "WARN: brain-public does not set FORWARDED_ALLOW_IPS" in capsys.readouterr().err
+    listed = {"services": {"brain-public": {"environment": ["FORWARDED_ALLOW_IPS=192.0.2.0/24"]}}}
+    assert module.warnings(listed) == []
+    assert module.warnings(listed, "private-only") == []
+
+
 def test_dockerfile_prepares_auth_directory():
     root = Path(__file__).resolve().parent.parent
     text = (root / "Dockerfile").read_text(encoding="utf-8")
@@ -961,3 +982,195 @@ def test_create_client_and_revoke_all(tmp_path, monkeypatch, capsys):
     assert secret not in (auth_db.read_bytes().decode("latin-1", errors="ignore"))
 
     assert main(["auth", "revoke-all", "--auth-db", str(auth_db)]) == 0
+
+
+# --- client_secret_basic on /token and /revoke, and the per-client rate limit ------------------
+
+
+def _basic(client_id: str, secret: str) -> dict[str, str]:
+    raw = f"{client_id}:{secret}".encode()
+    return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}
+
+
+def _refresh_form(refresh_token: str, **extra) -> dict:
+    return {"grant_type": "refresh_token", "refresh_token": refresh_token, **extra}
+
+
+def test_refresh_with_only_basic_credentials_issues_new_tokens(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"]),
+        headers=_basic(tokens["client_id"], tokens["client_secret"]),
+    )
+    assert response.status_code == 200, response.text
+    pair = response.json()
+    assert pair["access_token"] != tokens["access_token"]
+    assert asyncio.run(provider.load_access_token(pair["access_token"])) is not None
+
+
+def test_revoke_with_only_basic_credentials_revokes_the_token(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/revoke",
+        {"token": tokens["access_token"]},
+        headers=_basic(tokens["client_id"], tokens["client_secret"]),
+    )
+    assert response.status_code == 200, response.text
+    assert asyncio.run(provider.load_access_token(tokens["access_token"])) is None
+
+
+def test_basic_with_a_wrong_secret_is_refused(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"]),
+        headers=_basic(tokens["client_id"], "wrong-fictional-secret"),
+    )
+    assert response.status_code == 401
+
+
+def test_basic_and_a_form_secret_together_are_refused(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"], client_secret=tokens["client_secret"]),
+        headers=_basic(tokens["client_id"], tokens["client_secret"]),
+    )
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_client"
+
+
+def test_basic_and_a_different_form_client_id_are_refused(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"], client_id="another-fictional-client"),
+        headers=_basic(tokens["client_id"], tokens["client_secret"]),
+    )
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_client"
+
+
+def test_basic_with_the_same_form_client_id_is_accepted(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"], client_id=tokens["client_id"]),
+        headers=_basic(tokens["client_id"], tokens["client_secret"]),
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_malformed_basic_header_is_refused(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = _form_post(
+        http,
+        "/token",
+        _refresh_form(tokens["refresh_token"]),
+        headers={"Authorization": "Basic not*base64"},
+    )
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_client"
+
+
+def test_client_secret_post_still_works(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)  # the code exchange already uses the post form
+    response = _form_post(http, "/token", _refresh_body(tokens, tokens["refresh_token"]))
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("path", ["/token", "/revoke"])
+def test_token_endpoints_refuse_a_body_that_is_not_a_form(tmp_path, db, path):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    response = http.post(path, json=_refresh_body(tokens, tokens["refresh_token"]))
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_request"
+
+
+@pytest.mark.parametrize("path", ["/token", "/revoke"])
+def test_token_endpoints_refuse_a_body_over_16_kib(tmp_path, db, path):
+    http, _, _, _ = _client_app(tmp_path, db)
+    response = _form_post(http, path, {"grant_type": "refresh_token", "refresh_token": "x" * 17000})
+    assert response.status_code == 413
+
+
+def test_a_flood_with_a_wrong_secret_does_not_block_the_owner_refresh(tmp_path, db):
+    """Every request comes from the same peer, as behind a proxy without FORWARDED_ALLOW_IPS."""
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)
+    flood = _refresh_form(
+        "fictional-refresh-token", client_id=tokens["client_id"], client_secret="wrong-fictional-secret"
+    )
+    codes = [_form_post(http, "/token", flood).status_code for _ in range(61)]
+    assert codes[-1] == 429  # the unauthenticated bucket is spent
+    assert 429 not in codes[:60]
+    response = _form_post(http, "/token", _refresh_body(tokens, tokens["refresh_token"]))
+    assert response.status_code == 200, response.text
+
+
+def test_the_owner_bucket_still_has_a_limit(tmp_path, db):
+    http, provider, _, _ = _client_app(tmp_path, db)
+    tokens = _full_login(http, provider)  # one authenticated /token request already
+    body = _refresh_body(tokens, "fictional-unknown-refresh-token")
+    codes = [_form_post(http, "/token", body).status_code for _ in range(60)]
+    assert 429 not in codes[:59]
+    assert codes[-1] == 429  # the 61st authenticated request of this client
+
+
+def test_client_secrets_never_reach_the_logs(tmp_path, db):
+    """Basic and post secrets, right or wrong, stay out of every logger."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setLevel(logging.DEBUG)
+    root = logging.getLogger()
+    saved_level = root.level
+    root.setLevel(logging.DEBUG)
+    root.addHandler(handler)
+    try:
+        http, provider, _, _ = _client_app(tmp_path, db)
+        tokens = _full_login(http, provider)
+        wrong = make_canaries(count=4, prefix="secretcanary")
+        refresh = _refresh_form(tokens["refresh_token"])
+        _form_post(http, "/token", refresh, headers=_basic(tokens["client_id"], wrong[0]))
+        revoke = {"token": tokens["access_token"]}
+        _form_post(http, "/revoke", revoke, headers=_basic(tokens["client_id"], wrong[1]))
+        _form_post(
+            http,
+            "/token",
+            _refresh_form(tokens["refresh_token"], client_id=tokens["client_id"], client_secret=wrong[2]),
+        )
+        _form_post(
+            http,
+            "/token",
+            _refresh_form(tokens["refresh_token"], client_secret=wrong[3]),
+            headers=_basic(tokens["client_id"], tokens["client_secret"]),
+        )
+        good = _form_post(
+            http,
+            "/token",
+            _refresh_form(tokens["refresh_token"]),
+            headers=_basic(tokens["client_id"], tokens["client_secret"]),
+        )
+        assert good.status_code == 200, good.text
+        logs = stream.getvalue()
+        secrets_sent = wrong + [tokens["client_secret"], digest(PEPPER, tokens["client_secret"])]
+        assert find_leaks(logs, secrets_sent) == []
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(saved_level)

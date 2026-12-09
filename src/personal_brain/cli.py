@@ -305,10 +305,10 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher
         uploads = UploadStore(args.uploads, config.token_pepper)
         writer.uploads = uploads
         PurgeScheduler(uploads).start()  # hourly clean-up of unclaimed originals
-    server, _provider = build_authenticated_server(
+    server, provider = build_authenticated_server(
         args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads
     )
-    app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper)
+    app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper, provider.store)
     import uvicorn
 
     configure_auth_logging()

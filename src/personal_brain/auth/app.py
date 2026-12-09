@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from .middleware import ClientSecretDigestMiddleware, RateLimitMiddleware
 from .provider import BrainOAuthProvider
 from .routes import register_auth_pages
 from .scopes import ALL_SCOPES
+from .security import digest
 from .store import AuthStore
 
 
@@ -78,7 +80,19 @@ def build_authenticated_server(
     return server, provider
 
 
-def wrap_app(app: ASGIApp, pepper: str) -> ASGIApp:
+def wrap_app(app: ASGIApp, pepper: str, store: AuthStore | None = None) -> ASGIApp:
+    """Digest of the client secret inside, rate limit outside (it sees the raw secret).
+
+    With `store`, `/token` and `/revoke` requests that carry a registered client's
+    right secret get that client's own bucket. Without it, they all share the
+    unauthenticated bucket.
+    """
     app = ClientSecretDigestMiddleware(app, pepper)
-    app = RateLimitMiddleware(app)
-    return app
+    if store is None:
+        return RateLimitMiddleware(app)
+
+    def is_authentic_client(client_id: str, secret: str) -> bool:
+        row = store.get_client(client_id)
+        return row is not None and hmac.compare_digest(row.secret_digest, digest(pepper, secret))
+
+    return RateLimitMiddleware(app, is_authentic_client=is_authentic_client)

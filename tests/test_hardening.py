@@ -430,7 +430,7 @@ def _token(name: str, revoked: bool = False) -> TokenRow:
     ],
 )
 def test_admin_commands_on_a_wrong_auth_db_change_nothing(tmp_path, capsys, command):
-    """M1: a typo in --auth-db fails and creates no empty database that would hide the mistake."""
+    """A typo in --auth-db fails and creates no empty database that would hide the mistake."""
     missing = tmp_path / "typo" / "auth.db"
     args = argparse.Namespace(
         auth_command=command[0],
@@ -445,7 +445,7 @@ def test_admin_commands_on_a_wrong_auth_db_change_nothing(tmp_path, capsys, comm
 
 
 def test_revoke_all_with_a_wrong_uploads_folder_changes_nothing(tmp_path, capsys):
-    """M1: an explicit --uploads without uploads.db fails before any token is revoked."""
+    """An explicit --uploads that does not exist fails before any token is revoked."""
     store = AuthStore(tmp_path / "auth.db")
     store.save_access_token(_token("live"))
     missing = tmp_path / "typo" / "uploads"
@@ -453,6 +453,19 @@ def test_revoke_all_with_a_wrong_uploads_folder_changes_nothing(tmp_path, capsys
     assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 1
     assert "nothing was changed" in capsys.readouterr().err
     assert not missing.exists() and not missing.parent.exists()
+    assert store.get_access_token("digest-live").revoked is False
+
+
+def test_revoke_all_with_an_uploads_folder_without_its_database_changes_nothing(tmp_path, capsys):
+    """An existing --uploads folder without uploads.db fails and gains no staging folder or database."""
+    store = AuthStore(tmp_path / "auth.db")
+    store.save_access_token(_token("live"))
+    empty = tmp_path / "empty-uploads"
+    empty.mkdir()
+    args = argparse.Namespace(auth_command="revoke-all", auth_db=tmp_path / "auth.db", uploads=empty)
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 1
+    assert "nothing was changed" in capsys.readouterr().err
+    assert list(empty.iterdir()) == []
     assert store.get_access_token("digest-live").revoked is False
 
 

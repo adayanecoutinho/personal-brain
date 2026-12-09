@@ -736,6 +736,27 @@ def test_check_deploy_rejects_unknown_stage(tmp_path):
         module.main(["--stage", "nope", str(root / "docker-compose.example.yml")])
 
 
+def test_example_compose_requires_forwarded_allow_ips_without_a_default():
+    root, module = _load_check_deploy()
+    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
+    value = compose["services"]["brain-public"]["environment"]["FORWARDED_ALLOW_IPS"]
+    assert value.startswith("${PROXY_SUBNET:?")  # compose refuses to start without it
+    assert module.warnings(compose) == []
+
+
+def test_check_deploy_warns_when_forwarded_allow_ips_is_missing(tmp_path, capsys):
+    root, module = _load_check_deploy()
+    text = (root / "docker-compose.example.yml").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines(keepends=True) if "FORWARDED_ALLOW_IPS:" not in line]
+    path = tmp_path / "no-forwarded.yml"
+    path.write_text("".join(lines), encoding="utf-8")
+    assert module.main([str(path)]) == 0  # a warning, not a failure
+    assert "WARN: brain-public does not set FORWARDED_ALLOW_IPS" in capsys.readouterr().err
+    listed = {"services": {"brain-public": {"environment": ["FORWARDED_ALLOW_IPS=192.0.2.0/24"]}}}
+    assert module.warnings(listed) == []
+    assert module.warnings(listed, "private-only") == []
+
+
 def test_dockerfile_prepares_auth_directory():
     root = Path(__file__).resolve().parent.parent
     text = (root / "Dockerfile").read_text(encoding="utf-8")

@@ -53,6 +53,9 @@ services:
       GITHUB_CLIENT_SECRET: "replace-me"
       ALLOWED_GITHUB_USER_ID: "0"
       TOKEN_PEPPER: "replace-me-with-a-long-random-value"
+      # Required: the subnet of the Docker network shared with the proxy (CIDR), from
+      # `docker network inspect`. Not the proxy container's IP (docs/deploy-oauth.md, section 3).
+      FORWARDED_ALLOW_IPS: "${PROXY_SUBNET:?set PROXY_SUBNET to the proxy network subnet}"
     volumes:
       # Read-write: the data repository must be owned by uid 10001 (docs/deploy-oauth.md).
       - records:/data/records

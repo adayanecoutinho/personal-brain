@@ -105,6 +105,30 @@ def check_private_only(compose: dict) -> list[str]:
     return errors + check_private_stays_read_only(compose)
 
 
+def _environment(service: dict) -> dict[str, str]:
+    env = service.get("environment") or {}
+    if isinstance(env, dict):
+        return {str(k): "" if v is None else str(v) for k, v in env.items()}
+    pairs = (str(item).split("=", 1) for item in env)
+    return {pair[0]: pair[1] if len(pair) > 1 else "" for pair in pairs}
+
+
+def warnings(compose: dict, stage: str = "public") -> list[str]:
+    """Problems that do not fail the check but weaken the deploy."""
+    if stage != "public":
+        return []
+    public = (compose.get("services") or {}).get(PUBLIC_SERVICE)
+    if public is None:
+        return []
+    if not _environment(public).get("FORWARDED_ALLOW_IPS", "").strip():
+        message = (
+            f"{PUBLIC_SERVICE} does not set FORWARDED_ALLOW_IPS: behind the proxy every client "
+            "shares one rate limit bucket (docs/deploy-oauth.md, section 3)"
+        )
+        return [message]
+    return []
+
+
 def check(compose: dict, stage: str = "public") -> list[str]:
     if stage == "private-only":
         return check_private_only(compose)
@@ -145,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     compose = yaml.safe_load(args.compose_file.read_text(encoding="utf-8"))
     errors = check(compose, args.stage)
+    for item in warnings(compose, args.stage):
+        print(f"WARN: {item}", file=sys.stderr)
     if errors:
         for item in errors:
             print(f"FAIL: {item}", file=sys.stderr)

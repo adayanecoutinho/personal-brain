@@ -45,9 +45,23 @@ Set these variables on `brain-public` only (see `.env.example` for placeholders)
 - `GITHUB_CLIENT_SECRET`
 - `ALLOWED_GITHUB_USER_ID` (the numeric GitHub user id, not the login name)
 - `TOKEN_PEPPER` (a long random string)
+- `FORWARDED_ALLOW_IPS`: the **subnet of the Docker network that `brain-public`
+  shares with the reverse proxy**, in CIDR form. Find it with
+  `docker network inspect <network>` and read `IPAM.Config[].Subnet`. Do not use
+  the IP of the proxy container: it changes when the container is recreated, and
+  with a stale value uvicorn stops trusting `X-Forwarded-For` without any
+  warning, so every client falls back into one rate limit bucket. Never `*`. See
+  section 7.
 
 Pass `--public-url` (the public origin, no trailing slash) and `--auth-db`
-(a persistent volume). The process refuses to start if any of these is missing.
+(a persistent volume). The process refuses to start if any of these, or any of
+the first four variables, is missing.
+
+The process itself starts without `FORWARDED_ALLOW_IPS`, so the example compose
+enforces it: it takes the value from `PROXY_SUBNET` with no default, and
+`docker compose` refuses to start when that is unset. The placeholder
+`192.0.2.0/24` in `.env.example` is a documentation range, not a real network.
+`scripts/check-deploy.py` warns when `brain-public` does not set the variable.
 
 ### The `/data/auth` volume
 
@@ -233,25 +247,45 @@ out without deleting the pre-registered client.
 
 ## 7. Rate limit
 
-The public process applies a simple in-process limit of 60 requests per minute,
-per client address, on `/authorize`, `/token` and `/oauth/github/callback`, and
-on every path under `/upload/` and `/download/` (one bucket per prefix).
-A request over the limit receives `429` with `Retry-After: 60`. This is not a
-substitute for limits at the reverse proxy.
+The public process applies a simple in-process sliding-window limit of 60
+requests per minute on `/authorize`, `/token`, `/revoke`,
+`/oauth/github/callback` and `/oauth/consent`, and on every path under
+`/upload/` and `/download/` (one bucket per prefix). A request over the limit
+receives `429` with `Retry-After: 60`. This is not a substitute for limits at
+the reverse proxy.
+
+Buckets:
+
+- **`POST /token` and `POST /revoke`** are keyed by the OAuth client, not by
+  address. The process reads the body (at most 16 KiB, `413` above) and takes
+  the client credentials from `Authorization: Basic` or from the form. A request
+  whose secret matches the registered client's (compared as a digest, in
+  constant time) counts against that client's own bucket. Every other request,
+  including a flood that knows the client id but not the secret, shares one
+  unauthenticated bucket, so it cannot use up the owner's refresh. This holds
+  even when `FORWARDED_ALLOW_IPS` is wrong.
+- **Every other limited route** is keyed by the client address and the path (or
+  the prefix, for `/upload/` and `/download/`).
 
 Behind the proxy (Traefik in Coolify), every connection comes from the proxy's
-address, so without more setup all clients share one bucket and a client with no
-token could use up the limit for the owner's own uploads and downloads. Set
-`FORWARDED_ALLOW_IPS` in the `brain-public` service to the **address of the proxy
-on the Coolify network** (for example the proxy container's IP, or the subnet's
-single address). The process then passes `proxy_headers=True` and
-`forwarded_allow_ips=<value>` to uvicorn, which reads the client address from
-`X-Forwarded-For` only when the request comes from that address. Rules:
+address, so without more setup all clients share one address bucket and a client
+with no token could use up the limit for the owner's own login, uploads and
+downloads. `FORWARDED_ALLOW_IPS` (required, section 3) lists the addresses
+uvicorn trusts for `X-Forwarded-For`. Set it to the **subnet of the Docker
+network that `brain-public` shares with the proxy**, found with
+`docker network inspect <network>` (`IPAM.Config[].Subnet`), not to the IP of
+the proxy container, which changes when the container is recreated. The process
+then passes `proxy_headers=True` and `forwarded_allow_ips=<value>` to uvicorn,
+which reads the client address from `X-Forwarded-For` only when the request
+comes from that subnet. Rules:
 
 - **Never use `*`.** It would trust the header from any caller, and a client could pick
   its own bucket and dodge the limit. The process refuses to start with `*`.
-- Without the variable the behaviour is the one above: one bucket per peer address,
-  and `X-Forwarded-For` is ignored.
+- Without the variable the address buckets fall back to one bucket per peer
+  address, and `X-Forwarded-For` is ignored. `scripts/check-deploy.py` warns when
+  `brain-public` does not set it.
+- The subnet should hold only the proxy and the Brain services. Any container on
+  it could set `X-Forwarded-For` and pick its own bucket.
 - The proxy must overwrite `X-Forwarded-For` (Traefik does) and the service must not
   be reachable except through the proxy.
 

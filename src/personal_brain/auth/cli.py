@@ -57,13 +57,25 @@ def _parse_scopes(raw: str) -> tuple[list[str], str | None]:
     return scopes, None
 
 
+def _existing_store(path: Path) -> AuthStore | None:
+    """Never create a database here: a wrong path must fail, not report success."""
+    try:
+        return AuthStore(path, create=False)
+    except FileNotFoundError:
+        print(f"error: no authorization database at {path}; nothing was changed", file=sys.stderr)
+        return None
+
+
 def _set_scopes(args: argparse.Namespace) -> int:
     """Prints only "ok": nothing about the client, and no secret is created."""
+    store = _existing_store(args.auth_db)
+    if store is None:
+        return 1
     scopes, error = _parse_scopes(args.max_scopes)
     if error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    if not AuthStore(args.auth_db).set_client_scopes(args.client_id, scopes):
+    if not store.set_client_scopes(args.client_id, scopes):
         print("error: client not found", file=sys.stderr)
         return 1
     print("ok")
@@ -82,6 +94,9 @@ def run_auth_command(args: argparse.Namespace, environ: dict[str, str] | None = 
         print("error: TOKEN_PEPPER is required", file=sys.stderr)
         return 1
 
+    if args.auth_command == "revoke-all":
+        return _revoke_all(args, pepper)
+
     store = AuthStore(args.auth_db)
     if args.auth_command == "create-client":
         scopes, error = _parse_scopes(args.max_scopes)
@@ -96,17 +111,33 @@ def run_auth_command(args: argparse.Namespace, environ: dict[str, str] | None = 
         print("Store the secret now; it will not be shown again.", file=sys.stderr)
         return 0
 
-    if args.auth_command == "revoke-all":
-        store.revoke_all_tokens()
-        print("revoked all tokens, codes and pending logins", file=sys.stderr)
-        uploads_dir = args.uploads
-        if uploads_dir is None and (DEFAULT_UPLOADS / "uploads.db").is_file():
-            uploads_dir = DEFAULT_UPLOADS
-        if uploads_dir is not None:
-            from personal_brain.uploads import UploadStore
-
-            UploadStore(uploads_dir, pepper).revoke_all()
-            print("revoked all upload and download links", file=sys.stderr)
-        return 0
-
     return 1
+
+
+def _revoke_all(args: argparse.Namespace, pepper: str) -> int:
+    """Check every path before revoking anything, so a typo changes nothing and says so."""
+    store = _existing_store(args.auth_db)
+    if store is None:
+        return 1
+    uploads_dir = args.uploads
+    if uploads_dir is None and (DEFAULT_UPLOADS / "uploads.db").is_file():
+        uploads_dir = DEFAULT_UPLOADS
+    uploads = None
+    if uploads_dir is not None:
+        from personal_brain.uploads import UploadStore
+
+        try:
+            uploads = UploadStore(uploads_dir, pepper, create=False)
+        except FileNotFoundError:
+            print(f"error: no uploads.db in {uploads_dir}; nothing was changed", file=sys.stderr)
+            return 1
+
+    access, refresh = store.revoke_all_tokens()
+    print(
+        f"revoked {access} access and {refresh} refresh tokens, all codes and pending logins",
+        file=sys.stderr,
+    )
+    if uploads is not None:
+        upload_links, download_links = uploads.revoke_all()
+        print(f"revoked {upload_links} upload and {download_links} download links", file=sys.stderr)
+    return 0

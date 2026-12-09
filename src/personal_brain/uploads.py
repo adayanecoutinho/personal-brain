@@ -91,7 +91,11 @@ class UploadStore:
         pepper: str,
         *,
         clock: Callable[[], float] = time.time,
+        create: bool = True,
     ) -> None:
+        """`create=False` (`auth revoke-all --uploads`) refuses a folder without uploads.db."""
+        if not create and not (Path(directory) / "uploads.db").is_file():
+            raise FileNotFoundError(f"no uploads.db in {directory}")
         self.directory = Path(directory)
         self.pepper = pepper
         self.clock = clock
@@ -294,19 +298,21 @@ class UploadStore:
         self.set_claimed(upload_ids)
         self.drop_staged(upload_ids)
 
-    def revoke_all(self) -> None:
+    def revoke_all(self) -> tuple[int, int]:
         """Panic button (`auth revoke-all`): every open upload and download link stops working.
 
         Staged files that no record claimed are deleted, so they cannot be claimed either.
+        Returns how many (upload, download) links were revoked.
         """
         with self._lock, closing(self._connect()) as conn:
             rows = conn.execute("SELECT upload_id FROM upload_links WHERE claimed = 0").fetchall()
             conn.execute("UPDATE upload_links SET used = 1, claimed = 1, expires_at = 0 WHERE claimed = 0")
-            conn.execute("DELETE FROM download_links")
+            downloads = conn.execute("DELETE FROM download_links").rowcount
             conn.commit()
         self.drop_staged([row["upload_id"] for row in rows])
         for leftover in self.staging.glob(".incoming-*"):
             leftover.unlink(missing_ok=True)
+        return len(rows), downloads
 
     def purge(self) -> int:
         """Delete staged files no add_entry claimed within 30 minutes, and stale links."""

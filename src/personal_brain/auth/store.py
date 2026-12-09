@@ -155,8 +155,12 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 
 class AuthStore:
-    def __init__(self, path: Path) -> None:
+    """`create=False` (the operator commands) refuses a missing database instead of creating one."""
+
+    def __init__(self, path: Path, *, create: bool = True) -> None:
         self.path = path
+        if not create and not Path(path).is_file():
+            raise FileNotFoundError(f"no authorization database at {path}")
         with closing(_connect(path)) as conn:
             conn.executescript(SCHEMA)
             _migrate_refresh_graces(conn)
@@ -522,15 +526,18 @@ class AuthStore:
 
         self._run(work)
 
-    def revoke_all_tokens(self) -> None:
-        def work(conn: sqlite3.Connection) -> None:
-            conn.execute("UPDATE access_tokens SET revoked = 1")
-            conn.execute("UPDATE refresh_tokens SET revoked = 1")
+    def revoke_all_tokens(self) -> tuple[int, int]:
+        """Revoke everything; returns how many live (access, refresh) tokens were revoked."""
+
+        def work(conn: sqlite3.Connection) -> tuple[int, int]:
+            access = conn.execute("UPDATE access_tokens SET revoked = 1 WHERE revoked = 0").rowcount
+            refresh = conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE revoked = 0").rowcount
             conn.execute("DELETE FROM refresh_graces")
             conn.execute("DELETE FROM authorization_codes")
             conn.execute("DELETE FROM pending_requests")
+            return access, refresh
 
-        self._run(work)
+        return self._run(work)
 
 
 

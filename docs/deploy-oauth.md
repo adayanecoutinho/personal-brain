@@ -171,6 +171,12 @@ issued keep their scopes. **After removing a write scope, run
   also invalidates every open upload and download link and deletes unclaimed
   staged files (`--uploads` defaults to `/data/uploads` when it holds
   `uploads.db`).
+- `revoke-all` and `set-scopes` never create a database. A wrong `--auth-db`, or
+  an explicit `--uploads` folder without `uploads.db`, makes them exit `1` with
+  "nothing was changed", before anything is revoked. `revoke-all` prints how
+  many access and refresh tokens and how many upload and download links it
+  revoked; when a session is active the token counts must be above zero, and `0`
+  means the path is wrong.
 - **The reverse proxy must not write access logs for `/upload/` or
   `/download/`.** The token is in the URL path; an access log would keep a
   working link for its lifetime.

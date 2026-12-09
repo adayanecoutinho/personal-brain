@@ -123,6 +123,13 @@ event names (no names, no tokens, no content): `auth.login.denied`,
      pre-registered client lived in that database.
 5. After removing a write scope, run `personal-brain auth revoke-all` so that no
    live token can still write.
+6. **Reading the `revoke-all` output.** The command prints how many live access
+   and refresh tokens it revoked (and, with uploads, how many upload and download
+   links). If a client was signed in, the token counts must be above zero; `0`
+   while a session is active means you pointed at the wrong database. A path that
+   does not exist (`--auth-db`, or an explicit `--uploads` without `uploads.db`)
+   makes the command exit `1` with "nothing was changed": it never creates an
+   empty database. Fix the path and run it again.
 
 ## 3. Rolling back a publication
 

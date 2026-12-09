@@ -29,6 +29,7 @@ from personal_brain import attachment_routes, events
 from personal_brain.auth.app import wrap_app
 from personal_brain.auth.cli import run_auth_command
 from personal_brain.auth.middleware import RateLimitMiddleware
+from personal_brain.auth.store import AuthStore, TokenRow
 from personal_brain.gitrepo import GitError, GitRepo
 from personal_brain.index import build_index
 from personal_brain.migrate import plan_migration, run_migration
@@ -394,6 +395,7 @@ def test_revoke_all_invalidates_upload_and_download_links(tmp_path):
     download = _call(server, "create_download_link", {"id": added["id"], "name": added["attachments"][0]})
     assert http.get(download["url"].removeprefix(PUBLIC_URL)).status_code == 200
 
+    AuthStore(tmp_path / "auth.db")
     args = argparse.Namespace(auth_command="revoke-all", auth_db=tmp_path / "auth.db", uploads=tmp_path / "uploads")
     assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 0
 
@@ -405,6 +407,87 @@ def test_revoke_all_invalidates_upload_and_download_links(tmp_path):
     }
     assert not list((tmp_path / "uploads" / "staging").iterdir())
 
+
+
+def _token(name: str, revoked: bool = False) -> TokenRow:
+    return TokenRow(
+        token_digest=f"digest-{name}",
+        client_id="fictional-client",
+        scopes=["brain:training:read"],
+        expires_at=4_000_000_000,
+        resource=PUBLIC_URL,
+        subject="1",
+        family_id=f"family-{name}",
+        revoked=revoked,
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["revoke-all"],
+        ["set-scopes", "--client-id", "fictional-client", "--max-scopes", "brain:training:read"],
+    ],
+)
+def test_admin_commands_on_a_wrong_auth_db_change_nothing(tmp_path, capsys, command):
+    """A typo in --auth-db fails and creates no empty database that would hide the mistake."""
+    missing = tmp_path / "typo" / "auth.db"
+    args = argparse.Namespace(
+        auth_command=command[0],
+        auth_db=missing,
+        uploads=None,
+        client_id="fictional-client",
+        max_scopes="brain:training:read",
+    )
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 1
+    assert "nothing was changed" in capsys.readouterr().err
+    assert not missing.exists() and not missing.parent.exists()
+
+
+def test_revoke_all_with_a_wrong_uploads_folder_changes_nothing(tmp_path, capsys):
+    """An explicit --uploads that does not exist fails before any token is revoked."""
+    store = AuthStore(tmp_path / "auth.db")
+    store.save_access_token(_token("live"))
+    missing = tmp_path / "typo" / "uploads"
+    args = argparse.Namespace(auth_command="revoke-all", auth_db=tmp_path / "auth.db", uploads=missing)
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 1
+    assert "nothing was changed" in capsys.readouterr().err
+    assert not missing.exists() and not missing.parent.exists()
+    assert store.get_access_token("digest-live").revoked is False
+
+
+def test_revoke_all_with_an_uploads_folder_without_its_database_changes_nothing(tmp_path, capsys):
+    """An existing --uploads folder without uploads.db fails and gains no staging folder or database."""
+    store = AuthStore(tmp_path / "auth.db")
+    store.save_access_token(_token("live"))
+    empty = tmp_path / "empty-uploads"
+    empty.mkdir()
+    args = argparse.Namespace(auth_command="revoke-all", auth_db=tmp_path / "auth.db", uploads=empty)
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 1
+    assert "nothing was changed" in capsys.readouterr().err
+    assert list(empty.iterdir()) == []
+    assert store.get_access_token("digest-live").revoked is False
+
+
+def test_revoke_all_prints_how_many_tokens_and_links_it_revoked(tmp_path, capsys):
+    store = AuthStore(tmp_path / "auth.db")
+    store.save_access_token(_token("a1"))
+    store.save_access_token(_token("a2"))
+    store.save_access_token(_token("a3", revoked=True))
+    store.save_refresh_token(_token("r1"))
+    uploads = UploadStore(tmp_path / "uploads", PEPPER)
+    uploads.create_upload("health", "1")
+    uploads.create_download("fictional-record", "health", "file.pdf")
+    args = argparse.Namespace(auth_command="revoke-all", auth_db=tmp_path / "auth.db", uploads=tmp_path / "uploads")
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 0
+    err = capsys.readouterr().err
+    assert "revoked 2 access and 1 refresh tokens" in err
+    assert "revoked 1 upload and 1 download links" in err
+    assert all(store.get_access_token(f"digest-{n}").revoked for n in ("a1", "a2", "a3"))
+    assert store.get_refresh_token("digest-r1").revoked is True
+    # A second run finds nothing live, so the counts say so.
+    assert run_auth_command(args, {"TOKEN_PEPPER": PEPPER}) == 0
+    assert "revoked 0 access and 0 refresh tokens" in capsys.readouterr().err
 
 # --- minor: git flags, download links, migration, check-deploy ---------------------------------
 

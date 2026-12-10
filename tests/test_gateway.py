@@ -10,6 +10,7 @@ import logging
 import os
 from unittest.mock import patch
 
+import httpx2
 import pytest
 from starlette.testclient import TestClient
 from writehelpers import commit_count, entry, make_writer
@@ -391,11 +392,58 @@ def test_mcp_method_and_name_headers_must_match(db):
     assert ok.status_code == 200
 
 
-def test_discover_with_gateway_subject_passes(db):
-    response = _post(create_server(db, gateway=True), _rpc("server/discover", {}),
-                     assertion("server/discover", sub="mcp-gateway"),
-                     extra={"X-Request-Id": "fictional-request-id"})
-    assert response.status_code == 200
+class _GatewaySigner(httpx2.Auth):
+    """Signs each request like the gateway's AssertionAuth (mcp-gateway backend.py)."""
+
+    requires_request_body = True
+
+    def __init__(self, scopes):
+        self.scopes = scopes
+        self.count = 0
+
+    def auth_flow(self, request):
+        message = json.loads(request.content or b"null")
+        if isinstance(message, dict) and isinstance(message.get("method"), str):
+            method = message["method"]
+            params = message.get("params") or {}
+            name = params.get("name") if method in ("tools/call", "prompts/get") else None
+            self.count += 1
+            request.headers["X-Gateway-Assertion"] = assertion(
+                method, name, jti=f"sdk-{self.count}", sub="mcp-gateway", scopes=self.scopes
+            )
+        request.headers["X-Request-Id"] = "fictional-request-id"
+        yield request
+
+
+@pytest.mark.parametrize("mode", ["auto", "2026-07-28"])
+def test_sdk_client_through_the_gateway_app(db, mode):
+    """The gateway's own client path: discovery (auto) or the modern protocol, then a call."""
+    import anyio
+    from mcp.client.client import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    app = gateway.build_gateway_app(
+        create_server(db, gateway=True), [KEY], ["brain-gateway:8000"], clock=lambda: NOW
+    )
+    auth = _GatewaySigner(["brain:training:read"])
+
+    async def run():
+        async with app.app.router.lifespan_context(app.app):
+            transport = httpx2.ASGITransport(app=app)
+            async with httpx2.AsyncClient(transport=transport, auth=auth) as http:
+                stream = streamable_http_client(
+                    "http://brain-gateway:8000/mcp", http_client=http, terminate_on_close=False
+                )
+                async with Client(stream, mode=mode, cache=None) as client:
+                    tools = await client.list_tools()
+                    hidden = await client.call_tool("read_entry", {"id": HEALTH_ID})
+                    shown = await client.call_tool("read_entry", {"id": TRAINING_ID})
+                    return tools, hidden, shown
+
+    tools, hidden, shown = anyio.run(run)
+    assert sorted(tool.name for tool in tools.tools) == ["open_items", "read_entry", "search"]
+    assert "not_found" in str(hidden.content)
+    assert TRAINING_ID in str(shown.content)
 
 
 def test_dns_rebinding_protection_stays_on(db):
@@ -530,7 +578,7 @@ def test_example_gateway_service_is_internal_and_read_only():
     assert service["networks"] == ["mcp-internal"]
     assert "ports" not in service and "labels" not in service
     assert "records:/data/records:ro" in service["volumes"]
-    assert service["environment"]["BRAIN_GATEWAY_HMAC_KEY"].startswith("${GATEWAY_KEY_BRAIN")
+    assert service["environment"]["BRAIN_GATEWAY_HMAC_KEY"].startswith("${GATEWAY_KEY_BRAIN:-")
     assert compose["networks"]["mcp-internal"]["external"] is True
 
 

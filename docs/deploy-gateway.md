@@ -15,7 +15,7 @@ This document lists the steps that only the owner of the data can take. The code
 | `BRAIN_GATEWAY_HMAC_KEY_PREVIOUS` | `brain-gateway`, only during a rotation | the old key |
 | `BRAIN_MCP_ALLOWED_HOSTS` | `brain-gateway` | the `Host` the gateway sends, for example `brain-gateway:8000` |
 | `BRAIN_MCP_AUDIENCE` | `brain-gateway`, optional | default `brain`; it must equal the `aud` the gateway signs |
-| `MCP_INTERNAL_NETWORK` | the deploy environment | the real name of the shared internal network, from `docker network ls` |
+| `MCP_INTERNAL_NETWORK` | the deploy environment | the real name of the shared internal network, from `docker network ls` (default `mcp-internal`) |
 
 Generate a key once, on the server, and keep it only in the deploy environment:
 
@@ -25,7 +25,7 @@ python -c "import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_by
 
 Placeholders are in [.env.example](../.env.example). Never commit a real value.
 
-The service does not start without a valid key. The message names the variable and never prints the value.
+The service does not start without a valid key. The message names the variable and never prints the value. The example compose file passes an empty value when `GATEWAY_KEY_BRAIN` is unset, so `brain-gateway` refuses to start while the other services still start.
 
 ## 2. Compose service
 

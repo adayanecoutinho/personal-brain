@@ -7,7 +7,8 @@ Stages:
                 must not have proxy labels.
 
 In both stages, brain-private must not run with --writable, and every mount except
-its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md).
+its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md). Only
+brain-public writes, and brain-gateway when it runs with --writable.
 
 brain-gateway is optional (docs/adr/021-gateway-backend-mode.md). When present it must
 run with --gateway, never with --auth or --uploads, and have no proxy labels and no

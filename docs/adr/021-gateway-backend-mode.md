@@ -104,7 +104,11 @@ The verifier is a port of the training backend's `mcp_identity.py`. It uses the 
   - `aud` = `brain`;
   - one key for this backend only, given to the Brain as `BRAIN_GATEWAY_HMAC_KEY` (in the example compose file, from `${GATEWAY_KEY_BRAIN}`);
   - the scopes `brain:<domain>:read` and `brain:<domain>:write`, with write implying read;
-  - the seven public names of section 3.
+  - the seven public names of section 3;
+  - on each call, every `brain:` scope of the token, not one fixed scope, so the Brain can gate by domain;
+  - for discovery at start, a `tool_scope` that is a `brain:<domain>:read` (a call without one gets 403);
+  - a backend URL whose host and port are listed in `BRAIN_MCP_ALLOWED_HOSTS` (for example `http://brain-gateway:8000/mcp`), or every call gets 421.
+- The gateway's own SDK client path is tested here: discovery in `auto` mode and calls with protocol `2026-07-28`, through the ASGI app.
 - A bad `Host` without an assertion gets 401, not 421: the identity check runs before the SDK. With a valid assertion, a bad `Host` gets 421.
 - Write events from this service carry no record reference: `TOKEN_PEPPER`, the key of those references (ADR 017), belongs to `brain-public` only.
 - The deploy needs no published port and no proxy label. `scripts/check-deploy.py` checks that, and that `brain-gateway` never runs with `--auth` or `--uploads`.

@@ -1,6 +1,6 @@
 # 015. Remote access with OAuth 2.1 and GitHub login
 
-- **Status:** Accepted, amended by 016
+- **Status:** Accepted, amended by 016 and [ADR 021](021-gateway-backend-mode.md) (a second way in, behind the MCP gateway)
 - **Date:** 2026-11-27
 - **Amends:** [ADR 008](008-tunnel-before-oauth.md) (details the phase 3 exposure it announced), [ADR 011](011-domains-and-scopes.md) (scopes now come from the token)
 

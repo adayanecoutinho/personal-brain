@@ -100,7 +100,8 @@ secret.
 
 ## 5. Writes from chat (ADR 017, ADR 018, ADR 019, ADR 020)
 
-Only `brain-public` writes. It runs with `--writable --uploads /data/uploads`,
+Only `brain-public` writes, and `brain-gateway` when it runs with `--writable`
+([deploy-gateway.md](deploy-gateway.md)). `brain-public` runs with `--writable --uploads /data/uploads`,
 mounts the data repository read-write at `/data/records`, and gets the
 `/data/uploads` volume. `brain-private` keeps the repository `:ro`, without
 `--writable` and without `/data/uploads`. `scripts/check-deploy.py` fails if

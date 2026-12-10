@@ -1,7 +1,7 @@
 # Example only. Values are fictional. Do not apply this file as-is.
 # brain-private stays off the reverse proxy and is reached through the SSH tunnel.
 # brain-public is the only service with proxy labels and must run with --auth.
-# brain-public is also the only writer (ADR 017): records mounted read-write, --writable,
+# brain-public is also a writer (ADR 017), with brain-gateway only when it runs --writable: records mounted read-write, --writable,
 # and the /data/uploads volume (ADR 018). brain-private keeps records read-only.
 # brain-gateway (ADR 021) is the second backend behind mcp-gateway: internal network only,
 # no ports, no proxy labels, and every request needs the gateway's signed assertion.
@@ -94,7 +94,9 @@ services:
       # Never --auth, --uploads or --public-url: the gateway mode has no public route.
     environment:
       # The same secret the gateway signs with for this backend (its GATEWAY_KEY_BRAIN).
-      BRAIN_GATEWAY_HMAC_KEY: ${GATEWAY_KEY_BRAIN:?set GATEWAY_KEY_BRAIN}
+      # Empty is fail-closed: the service refuses to start without a valid key, and the
+      # other services still start without this variable.
+      BRAIN_GATEWAY_HMAC_KEY: ${GATEWAY_KEY_BRAIN:-}
       # The Host the gateway sends: this service name and port on mcp-internal.
       BRAIN_MCP_ALLOWED_HOSTS: brain-gateway:8000
     volumes:
@@ -136,4 +138,4 @@ networks:
   # MCP_INTERNAL_NETWORK is its real name, from `docker network ls`.
   mcp-internal:
     external: true
-    name: ${MCP_INTERNAL_NETWORK:?set MCP_INTERNAL_NETWORK}
+    name: ${MCP_INTERNAL_NETWORK:-mcp-internal}

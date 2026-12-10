@@ -3,6 +3,9 @@
 # brain-public is the only service with proxy labels and must run with --auth.
 # brain-public is also the only writer (ADR 017): records mounted read-write, --writable,
 # and the /data/uploads volume (ADR 018). brain-private keeps records read-only.
+# brain-gateway (ADR 021) is the second backend behind mcp-gateway: internal network only,
+# no ports, no proxy labels, and every request needs the gateway's signed assertion.
+# brain-public stays as it is and is the rollback until gateway writes are validated.
 
 services:
   brain-private:
@@ -70,9 +73,67 @@ services:
       - traefik.http.services.brain-public.loadbalancer.server.port=8000
     restart: unless-stopped
 
+  brain-gateway:
+    image: personal-brain:local
+    command:
+      - personal-brain
+      - serve
+      - --transport
+      - http
+      - --gateway
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --records
+      - /data/records
+      - --db
+      - /data/index/index.db
+      # To validate writes through the gateway: add --writable here and drop :ro on
+      # /data/records below (the repository must be owned by uid 10001, docs/deploy-gateway.md).
+      # Never --auth, --uploads or --public-url: the gateway mode has no public route.
+    environment:
+      # The same secret the gateway signs with for this backend (its GATEWAY_KEY_BRAIN).
+      BRAIN_GATEWAY_HMAC_KEY: ${GATEWAY_KEY_BRAIN:?set GATEWAY_KEY_BRAIN}
+      # The Host the gateway sends: this service name and port on mcp-internal.
+      BRAIN_MCP_ALLOWED_HOSTS: brain-gateway:8000
+    volumes:
+      - records:/data/records:ro
+      - index-gateway:/data/index
+    networks:
+      - mcp-internal
+    healthcheck:
+      # GET /health answers 405 in this mode. A POST to /mcp without the assertion must
+      # answer 401: that proves the app and its identity check are up.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.error, urllib.request
+          request = urllib.request.Request("http://127.0.0.1:8000/mcp", method="POST", data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}', headers={"Content-Type": "application/json"})
+          try:
+              urllib.request.urlopen(request, timeout=3)
+          except urllib.error.HTTPError as error:
+              raise SystemExit(0 if error.code == 401 else 1)
+          raise SystemExit(1)
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
+
 volumes:
   records:
   index-private:
   index-public:
+  index-gateway:
   auth:
   uploads:
+
+networks:
+  # Created by the gateway deployment and shared with it. Never the proxy network.
+  # MCP_INTERNAL_NETWORK is its real name, from `docker network ls`.
+  mcp-internal:
+    external: true
+    name: ${MCP_INTERNAL_NETWORK:?set MCP_INTERNAL_NETWORK}

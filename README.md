@@ -188,6 +188,8 @@ Search results also carry `has_original`. `open_items` lists checklist items tha
 | `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
 | `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |
 
+Behind the MCP gateway (`serve --gateway`, [ADR 021](docs/adr/021-gateway-backend-mode.md)), the scopes come from the gateway's signed assertion instead of an OAuth token. That mode has the three read tools and, with `--writable`, the four write tools, but no upload, download or attach tool.
+
 ## Roadmap
 
 | Phase | Scope | State |
@@ -201,7 +203,7 @@ Search results also carry `has_original`. `open_items` lists checklist items tha
 
 ## Operations
 
-Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The public-access setup is in [docs/deploy-oauth.md](docs/deploy-oauth.md).
+Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The public-access setup is in [docs/deploy-oauth.md](docs/deploy-oauth.md); the gateway backend setup is in [docs/deploy-gateway.md](docs/deploy-gateway.md).
 
 ## Decisions
 

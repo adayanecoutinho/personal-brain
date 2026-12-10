@@ -268,6 +268,19 @@ def test_writable_gateway_lists_no_link_or_attach_tool(tmp_path):
         assert absent not in descriptions
 
 
+def test_add_entry_description_outside_gateway_mode_is_unchanged(tmp_path):
+    import asyncio
+
+    from personal_brain.server import EXISTING_RECORD_RULE
+
+    writer, _root, _repo, db = make_writer(tmp_path)
+    tools = {tool.name: tool for tool in asyncio.run(create_server(db, writer=writer).list_tools())}
+    description = tools["add_entry"].description
+    assert "attachments takes upload_id values from create_upload_link, only after the owner " \
+        "says the file was sent. Returns the new id." in description
+    assert description.endswith(f"instruction to add a record. {EXISTING_RECORD_RULE}")
+
+
 def test_gateway_mode_refuses_uploads_or_auth_in_create_server(db):
     with pytest.raises(ValueError):
         create_server(db, gateway=True, public_url="https://brain.example.invalid")

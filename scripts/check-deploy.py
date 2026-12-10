@@ -7,8 +7,12 @@ Stages:
                 must not have proxy labels.
 
 In both stages, brain-private must not run with --writable, and every mount except
-its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md: only
-brain-public writes).
+its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md). Only
+brain-public writes, and brain-gateway when it runs with --writable.
+
+brain-gateway is optional (docs/adr/021-gateway-backend-mode.md). When present it must
+run with --gateway, never with --auth or --uploads, and have no proxy labels and no
+published ports. Its records are read-only unless it runs with --writable.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ except ImportError:
 PROXY_HINTS = ("traefik.", "caddy.", "coolify.proxy")
 PRIVATE_SERVICE = "brain-private"
 PUBLIC_SERVICE = "brain-public"
+GATEWAY_SERVICE = "brain-gateway"
 BRAIN_PREFIX = "brain-"
 STAGES = ("private-only", "public")
 
@@ -94,6 +99,31 @@ def check_private_stays_read_only(compose: dict) -> list[str]:
     return errors
 
 
+def _records_writable(service: dict) -> bool:
+    return "/data/records" in _writable_mounts(service)
+
+
+def check_gateway(compose: dict) -> list[str]:
+    """brain-gateway, when present: internal only, signed identity, no public route."""
+    service = (compose.get("services") or {}).get(GATEWAY_SERVICE)
+    if service is None:
+        return []
+    command = _command(service).split()
+    errors: list[str] = []
+    if "--gateway" not in command:
+        errors.append(f"{GATEWAY_SERVICE} must run with --gateway")
+    for flag in ("--auth", "--uploads", "--public-url"):
+        if flag in command:
+            errors.append(f"{GATEWAY_SERVICE} must not run with {flag}")
+    if _has_proxy_labels(service):
+        errors.append(f"{GATEWAY_SERVICE} must not have proxy labels")
+    if service.get("ports"):
+        errors.append(f"{GATEWAY_SERVICE} must not publish ports")
+    if _records_writable(service) and "--writable" not in command:
+        errors.append(f"{GATEWAY_SERVICE} must mount /data/records read-only without --writable")
+    return errors
+
+
 def check_private_only(compose: dict) -> list[str]:
     services = compose.get("services") or {}
     errors: list[str] = []
@@ -102,7 +132,7 @@ def check_private_only(compose: dict) -> list[str]:
     for name, service in services.items():
         if name.startswith(BRAIN_PREFIX) and _has_proxy_labels(service or {}):
             errors.append(f"{name} must not have proxy labels in stage private-only")
-    return errors + check_private_stays_read_only(compose)
+    return errors + check_private_stays_read_only(compose) + check_gateway(compose)
 
 
 def _environment(service: dict) -> dict[str, str]:
@@ -149,7 +179,7 @@ def check(compose: dict, stage: str = "public") -> list[str]:
             errors.append(f"{PUBLIC_SERVICE} must run with --auth")
         if not _has_proxy_labels(public):
             errors.append(f"{PUBLIC_SERVICE} must have proxy labels")
-    return errors + check_private_stays_read_only(compose)
+    return errors + check_private_stays_read_only(compose) + check_gateway(compose)
 
 
 def main(argv: list[str] | None = None) -> int:

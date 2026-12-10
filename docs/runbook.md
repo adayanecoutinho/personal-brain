@@ -171,6 +171,21 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    - the data repository `HEAD` equals the one written down before;
    - the uptime check is back to "up" within 5 minutes.
 
+### Rolling back the gateway backend
+
+`brain-gateway` ([ADR 021](adr/021-gateway-backend-mode.md),
+[deploy-gateway.md](deploy-gateway.md)) is the Brain behind the MCP gateway. It
+has no public route, so the checks above do not reach it.
+
+- **How you notice.** Brain tools fail through the gateway connector, the
+  container is unhealthy, or a `POST /mcp` without the assertion, from the
+  internal network, does not answer `401`. A `200` there means the identity check
+  is not running: stop the service at once.
+- **Steps.** Stop it with `docker compose stop brain-gateway`, then remove or
+  disable the Brain backend on the gateway side. `brain-public` is untouched and
+  keeps serving its connector. Do not delete volumes; commits written through the
+  gateway stay in the data repository.
+
 ## 4. Restoring the backup
 
 **How you notice.** The data repository is missing or corrupted, a record

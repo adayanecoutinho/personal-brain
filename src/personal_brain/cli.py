@@ -84,6 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="enable the public authorization server (refuses to start if settings are missing)",
     )
+    serve.add_argument(
+        "--gateway",
+        action="store_true",
+        help=(
+            "serve behind mcp-gateway on internal HTTP; every request needs the gateway's "
+            "signed assertion (ADR 021). Not with --auth or --uploads"
+        ),
+    )
     serve.add_argument("--auth-db", type=Path, help="SQLite file for tokens and clients")
     serve.add_argument("--public-url", help="public issuer and resource base URL, no trailing slash")
     serve.add_argument(
@@ -144,6 +152,14 @@ def main(argv: list[str] | None = None) -> int:
         return _migrate(args.records, args.dry_run)
 
     if args.command == "serve":
+        gateway_config = None
+        if args.gateway:
+            # Refused before the index build or any server object exists (ADR 021).
+            try:
+                gateway_config = _gateway_config(args)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         if args.writable and args.records is None:
             print("error: --writable requires --records", file=sys.stderr)
             return 1
@@ -154,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             args.writable
             and args.transport == "http"
             and not args.auth
+            and not args.gateway
             and args.host not in LOOPBACK_HOSTS
         ):
             print(
@@ -173,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         refresher, writer = _write_side(args)
+        if gateway_config is not None:
+            return _serve_gateway(args, domains, refresher, writer, *gateway_config)
         if args.auth:
             return _serve_public(args, domains, refresher, writer)
         from .server import create_server
@@ -276,6 +295,63 @@ def _write_side(args: argparse.Namespace):
 
     configure_event_logging()
     return refresher, Writer(args.records, refresher)
+
+
+def _gateway_config(args: argparse.Namespace) -> tuple[list[bytes], list[str], str]:
+    """Check the flags, then read keys, allowed hosts and audience from the environment.
+
+    Raises ValueError with a fixed message that never carries a key.
+    """
+    from .gateway import KeyConfigError, http_settings, keys_from_env
+
+    if args.auth:
+        raise ValueError("--gateway and --auth are mutually exclusive")
+    if args.uploads is not None:
+        raise ValueError(
+            "--gateway does not take --uploads: upload and download links need a public "
+            "route, which the gateway mode does not have"
+        )
+    if args.transport != "http":
+        raise ValueError("--gateway requires --transport http")
+    if args.public_url:
+        raise ValueError("--gateway does not take --public-url")
+    try:
+        keys = keys_from_env(os.environ)
+    except KeyConfigError as exc:
+        raise ValueError(f"refusing to start the gateway mode: {exc}") from None
+    allowed, audience = http_settings(args.port, os.environ)
+    return keys, allowed, audience
+
+
+def _serve_gateway(
+    args: argparse.Namespace,
+    domains: list[str] | None,
+    refresher,
+    writer,
+    keys: list[bytes],
+    allowed_hosts: list[str],
+    audience: str,
+) -> int:
+    """Stateless internal HTTP behind mcp-gateway (ADR 021). No public route."""
+    from .gateway import build_gateway_app
+    from .server import create_server
+
+    server = create_server(
+        args.db, domains, refresher=refresher, writer=writer, gateway=True
+    )
+    app = build_gateway_app(server, keys, allowed_hosts, audience)
+    print(
+        f"personal-brain: gateway mode, port {args.port}, {len(allowed_hosts)} allowed hosts, "
+        f"{'writable' if writer is not None else 'read-only'}, gateway assertion required",
+        file=sys.stderr,
+    )
+    import uvicorn
+
+    # One worker: the jti cache lives in memory. No access log: no URL reaches the logs.
+    uvicorn.run(
+        app, host=args.host, port=args.port, access_log=False, log_level="warning", workers=1
+    )
+    return 0
 
 
 def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher=None, writer=None) -> int:

@@ -2,7 +2,7 @@
 
 A record is the unit of memory. The front matter carries the structured fields
 the index needs; the Markdown body carries the human-readable content. The first
-folder of a record's path is its domain (health, training, ...).
+folder of a record's path is its domain (health, training, studies).
 See docs/adr/004-markdown-yaml-records.md, docs/adr/005-pending-before-confirmed.md
 and docs/adr/011-domains-and-scopes.md. Originals listed in `attachments`:
 docs/adr/018-attachments.md.
@@ -21,6 +21,8 @@ import yaml
 DOMAIN_EVENT_TYPES: dict[str, frozenset[str]] = {
     "health": frozenset({"encounter", "exam", "prescription", "medication_use", "follow_up", "tracking"}),
     "training": frozenset({"methodology", "rule", "restriction"}),
+    # Study notes: one note per video, PDF or lesson, and a course index (ADR 023).
+    "studies": frozenset({"source", "course", "tracking"}),
 }
 DOMAINS = frozenset(DOMAIN_EVENT_TYPES)
 REVIEW_STATUSES = frozenset({"pending", "confirmed"})

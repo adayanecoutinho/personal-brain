@@ -24,7 +24,7 @@ A small Python service that speaks the [Model Context Protocol](https://modelcon
 - **Pending is not a fact.** Anything an AI extracts, such as the text of a photographed prescription, is saved as `pending` until I confirm it against the original. The original photo or PDF is stored next to the record ([ADR 005](docs/adr/005-pending-before-confirmed.md), [ADR 018](docs/adr/018-attachments.md)).
 - **Prescribed is not done.** A prescription records what the doctor asked for. A separate checklist records what I actually did, without editing the transcription ([ADR 020](docs/adr/020-tracking-what-was-done.md)).
 - **No invented dates.** A record dated `2026-03` keeps month precision. Nothing fills in a day.
-- **Least privilege per client.** Records are grouped by domain (`health`, `training`, ...). A client scoped to `training` never sees health records, not even whether they exist ([ADR 011](docs/adr/011-domains-and-scopes.md)).
+- **Least privilege per client.** Records are grouped by domain (`health`, `training`, `studies`). A client scoped to `training` never sees health records, not even whether they exist ([ADR 011](docs/adr/011-domains-and-scopes.md)).
 - **Private by default.** No record content, query term or token ever reaches the logs, and CI proves it on every push ([ADR 007](docs/adr/007-no-content-in-logs.md)).
 
 ### A typical flow, from the phone
@@ -183,7 +183,7 @@ Search results also carry `has_original`. `open_items` lists checklist items tha
 | `add_entry(domain, event_type, date, title, body, source, attachments=None)` | Adds one record, always `pending`, in one commit with its originals | read and write scope of the domain |
 | `attach_to_entry(id, attachments)` | Adds 1 to 5 originals (`upload_id` values) to a record that already exists, in one commit; at most 5 in total; `review_status` does not change | read and write scope of the domain |
 | `confirm_entry(id)` | Moves one record from `pending` to `confirmed` (only when the owner explicitly confirms it) | read and write scope |
-| `track_items(id, items, status="open", date=None)` | Creates or extends the checklist of a `prescription`, `exam`, `encounter` or `follow_up`; a second call appends; saved as `confirmed` | read and write scope of the domain |
+| `track_items(id, items, status="open", date=None)` | Creates or extends the checklist of a `prescription`, `exam`, `encounter` or `follow_up`, or of a studies `source` ([ADR 023](docs/adr/023-studies-domain.md)); a second call appends; saved as `confirmed` | read and write scope of the domain |
 | `set_item_status(id, items, status, date=None, note=None)` | Changes the state of checklist items by 1-based position; only those lines change | read and write scope of the domain |
 | `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
 | `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |

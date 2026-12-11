@@ -1,6 +1,6 @@
 # 011. Domains and per-client scopes
 
-- **Status:** Accepted, amended by [ADR 015](015-oauth-with-github-login.md) and [ADR 020](020-tracking-what-was-done.md)
+- **Status:** Accepted, amended by [ADR 015](015-oauth-with-github-login.md), [ADR 020](020-tracking-what-was-done.md) and [ADR 023](023-studies-domain.md)
 - **Date:** 2026-11-25
 - **Amends:** [ADR 004](004-markdown-yaml-records.md) (event types are now declared per domain)
 

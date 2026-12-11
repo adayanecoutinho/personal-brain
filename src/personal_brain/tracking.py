@@ -1,6 +1,6 @@
 """Tracking checklists next to a record (docs/adr/020-tracking-what-was-done.md).
 
-A `tracking` record lives at `health/tracking/<tracked-id>.md`. The body is an
+A `tracking` record lives at `<domain>/tracking/<tracked-id>.md`. The body is an
 Obsidian checklist. Edits go through this module and work on the original bytes of
 each line: a CRLF file stays CRLF, and `set_item_status` changes only the marker and
 the `done:` and `note:` fields of the target lines (ADR 019, ADR 020 section 6).
@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 from .records import DATE_PATTERN, ID_PATTERN, RecordError
 
-TRACKABLE_TYPES = frozenset({"prescription", "exam", "encounter", "follow_up"})
+# A studies `source` is trackable, a `course` is not (ADR 023).
+TRACKABLE_TYPES = frozenset({"prescription", "exam", "encounter", "follow_up", "source"})
 ITEM_KINDS = frozenset({"medication", "exam", "referral", "other"})
 ITEM_STATUSES = frozenset({"open", "done", "wont_do"})
 MARKERS = {" ": "open", "x": "done", "X": "done", "-": "wont_do"}

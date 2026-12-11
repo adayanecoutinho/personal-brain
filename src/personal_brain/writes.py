@@ -89,6 +89,8 @@ EVENT_TYPE_FOLDERS: dict[str, str] = {
     "methodology": "methodology",
     "rule": "rules",
     "restriction": "restrictions",
+    "source": "sources",
+    "course": "courses",
     "tracking": "tracking",
 }
 

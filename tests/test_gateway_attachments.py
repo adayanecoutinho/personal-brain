@@ -311,10 +311,10 @@ def test_cli_starts_the_gateway_with_file_routes(tmp_path):
 
 def test_cli_passes_the_proxy_options_with_file_routes(tmp_path):
     _writer, root, _repo, db = make_writer(tmp_path)
-    with patch.dict(os.environ, _env(FORWARDED_ALLOW_IPS="172.30.0.0/24")), \
+    with patch.dict(os.environ, _env(FORWARDED_ALLOW_IPS="192.0.2.0/24")), \
             patch("uvicorn.run") as run, patch("personal_brain.uploads.PurgeScheduler.start"):
         assert main(_serve(tmp_path, root, db)) == 0
-    assert run.call_args.kwargs["forwarded_allow_ips"] == "172.30.0.0/24"
+    assert run.call_args.kwargs["forwarded_allow_ips"] == "192.0.2.0/24"
 
 
 @pytest.mark.parametrize("value", ["", "too-short-fictional"])

@@ -154,36 +154,52 @@ docker compose stop brain-gateway
 
 `brain-public` is untouched and keeps serving the connector it already serves, attachments included. Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
 
-## 8. The studies domain (ADR 023)
+## 8. The studies domain and attachments together (ADR 022 and ADR 023)
 
-[ADR 023](adr/023-studies-domain.md) adds a third domain, `studies`, written by a separate agent through the gateway. Every value below is a placeholder.
+[ADR 022](adr/022-attachments-through-the-gateway.md) gives `brain-gateway` the attachment tools and their file routes. [ADR 023](adr/023-studies-domain.md) adds a third domain, `studies`, written by a separate agent through the gateway. Both ship in the same image, so this is one checklist for both. Every value below is a placeholder.
 
 ### On the VPS (Infra)
 
-- [ ] Do the VPS steps before the gateway steps. The studies client must not exist before every Brain service runs the new image.
-- [ ] Rebuild the image from the merged `main` and recreate **all three** services: `brain-private`, `brain-public` and `brain-gateway`. They share the `records` volume, and the old code reports every file under `studies/` as an invalid record (ADR 012). The same holds for the private eval run on the server: run it with the new image. The new domain needs no migration and no volume.
+Do these steps before the gateway steps. The studies client must not exist before every Brain service runs the new image.
+
+- [ ] Rebuild the image from the merged `main` and recreate **all three** services: `brain-private`, `brain-public` and `brain-gateway`. They share the `records` volume, and an older image reports every file under `studies/` as an invalid record (ADR 012). Run the private eval on the server with the new image too. The new domain needs no migration.
 - [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included.
-- [ ] Enable writes on `brain-gateway`, as in section 4: `--writable`, `/data/records` without `:ro`, repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
+- [ ] Writes on `brain-gateway` (section 4): `--writable`, `/data/records` without `:ro`, data repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
+- [ ] Attachments on `brain-gateway` (section 5):
+  - `GATEWAY_UPLOADS_PEPPER` in the deploy environment, passed as `BRAIN_UPLOADS_PEPPER`;
+  - `--uploads /data/uploads` with its own volume `uploads-gateway`, and `--public-url https://<BRAIN_FILES_HOST>`;
+  - `FORWARDED_ALLOW_IPS` set to the proxy network subnet;
+  - DNS for `<BRAIN_FILES_HOST>` and the proxy router for `/upload/` and `/download/` only, never `/mcp`;
+  - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only.
 - [ ] Run `python scripts/check-deploy.py <compose actually deployed>`.
-- [ ] Check the healthcheck: a `POST /mcp` without the header answers `401` (section 3).
+- [ ] Healthcheck: a `POST /mcp` without the header answers `401` (section 3). From outside, `https://<BRAIN_FILES_HOST>/mcp` answers 404 from the proxy.
 
 ### On the gateway (gateway owner)
 
-- [ ] Per-tool scopes of the Brain backend:
-  - read tools (`brain_search`, `brain_read_entry`, `brain_open_items`) accept any `brain:<domain>:read`, including `brain:studies:read`;
-  - write tools (`brain_add_entry`, `brain_confirm_entry`, `brain_track_items`, `brain_set_item_status`) accept any `brain:<domain>:write`, including `brain:studies:write`.
+- [ ] Per-tool scopes of the Brain backend, each accepting any `brain:<domain>:...` scope, studies included:
+
+  | Public name | Scope |
+  |---|---|
+  | `brain_search`, `brain_read_entry`, `brain_open_items` | `brain:<domain>:read` |
+  | `brain_add_entry`, `brain_confirm_entry`, `brain_track_items`, `brain_set_item_status` | `brain:<domain>:write` |
+  | `brain_create_upload_link`, `brain_attach_to_entry` | `brain:<domain>:write` |
+  | `brain_create_download_link` | `brain:<domain>:read` |
+
 - [ ] Every call still forwards every `brain:` scope of the token, not one fixed scope (ADR 021).
 - [ ] A new client for the agent "Estudos e Conhecimento", for example `<studies-client-id>` with redirect URI `<agent-redirect-uri>`, granted `brain:studies:read` and `brain:studies:write` only. It must never get `brain:health:*`, `brain:training:*` or the scopes of another backend.
 - [ ] Existing gateway clients do not get the studies scopes unless the owner asks for them.
+- [ ] Restart the gateway.
 
 ### Checks after the change
 
+- [ ] Attachments, with the existing client: upload a fictional PDF, add or attach it to a record, open it with a download link (section 5, step 7).
 - [ ] With the studies client: `brain_add_entry` with `domain` `studies` and `event_type` `source` answers `pending` and a path under `studies/sources/`.
+- [ ] With the studies client: `brain_create_upload_link` for `studies` returns a link, and for `health` answers `insufficient_scope`.
 - [ ] With the studies client: `brain_read_entry` of a health or training id answers `not_found`, and `brain_add_entry` in health or training answers `insufficient_scope`.
-- [ ] Use a throwaway test note and remove it with a Git commit in the data repository afterwards. Never paste note content into a ticket or a log.
+- [ ] Use throwaway test notes and files, and remove them with a Git commit in the data repository afterwards. Never paste note content into a ticket or a log.
 
 ### Rollback
 
-Remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
-
-Do not roll back the image once a studies note exists: the old code reports every file under `studies/` as an invalid record. Rolling back this change means removing the client, not downgrading the Brain.
+- Studies: remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
+- Attachments: section 7. Stopping `brain-gateway` also takes its file routes down; `brain-public` keeps serving originals.
+- Do not roll back the image once a studies note exists: an older image reports every file under `studies/` as an invalid record. Roll back by removing the client or stopping `brain-gateway`, not by downgrading the Brain.

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-11
 - **Amends:** [ADR 011](011-domains-and-scopes.md) (a third domain), [ADR 020](020-tracking-what-was-done.md) (a trackable type outside health)
-- **Builds on:** [ADR 004](004-markdown-yaml-records.md) (Markdown with YAML front matter), [ADR 017](017-writes-from-chat.md) (writes and write scopes), [ADR 018](018-attachments.md) (attachments), [ADR 021](021-gateway-backend-mode.md) (gateway backend mode)
+- **Builds on:** [ADR 004](004-markdown-yaml-records.md) (Markdown with YAML front matter), [ADR 017](017-writes-from-chat.md) (writes and write scopes), [ADR 018](018-attachments.md) (attachments), [ADR 021](021-gateway-backend-mode.md) (gateway backend mode), [ADR 022](022-attachments-through-the-gateway.md) (attachments through the gateway)
 
 ## Context
 
@@ -24,7 +24,7 @@ A separate agent, "Estudos e Conhecimento", already helps me study. It should wr
   | `course` | `studies/courses/` | the index of a course: its parts, in order, and what is left |
   | `tracking` | `studies/tracking/` | the checklist of a `source`, created only by `track_items` (ADR 020) |
 
-- **Attachments** of a studies record go to `studies/attachments/`, as in every domain (ADR 018). Uploading still needs `brain-public`: the gateway mode has no upload link (ADR 021).
+- **Attachments** of a studies record go to `studies/attachments/`, as in every domain (ADR 018). Through the gateway they use the three attachment tools of ADR 022, gated by the studies scopes like any other domain.
 
 ### 2. No new front matter field
 
@@ -57,10 +57,11 @@ A separate agent, "Estudos e Conhecimento", already helps me study. It should wr
 - **No client code in the Brain.** The gateway signs the token's scopes into the assertion (ADR 021). The Brain reads them from there and gates each call by domain.
 - **The gateway exposes the existing tools.** No tool is added. For each `brain_*` tool, the gateway's per-tool scopes must accept the studies scopes:
   - read tools (`brain_search`, `brain_read_entry`, `brain_open_items`): any `brain:<domain>:read`, now including `brain:studies:read`;
-  - write tools (`brain_add_entry`, `brain_confirm_entry`, `brain_track_items`, `brain_set_item_status`): any `brain:<domain>:write`, now including `brain:studies:write`.
+  - write tools (`brain_add_entry`, `brain_confirm_entry`, `brain_track_items`, `brain_set_item_status`): any `brain:<domain>:write`, now including `brain:studies:write`;
+  - attachment tools (ADR 022): `brain_create_upload_link` and `brain_attach_to_entry` with any `brain:<domain>:write`, and `brain_create_download_link` with any `brain:<domain>:read`, now including the studies scopes.
 
   On every call the gateway still forwards every `brain:` scope of the token (ADR 021). The Brain checks them again.
-- **Writes through the gateway need `brain-gateway` with `--writable`.** The agent writes, so this domain is the first one that needs gateway writes in production. The steps are in [deploy-gateway.md](../deploy-gateway.md#7-the-studies-domain-adr-023).
+- **Writes through the gateway need `brain-gateway` with `--writable`.** The agent writes, so this domain is the first one that needs gateway writes in production. The steps are in [deploy-gateway.md](../deploy-gateway.md#8-the-studies-domain-and-attachments-together-adr-022-and-adr-023).
 
 ## Alternatives considered
 

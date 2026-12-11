@@ -44,7 +44,7 @@ A separate agent, "Estudos e Conhecimento", already helps me study. It should wr
 
 - **`brain:studies:read` and `brain:studies:write`.** They come from the domain list, like the others. Write needs read (ADR 017).
 - **The OAuth consent page** of `brain-public` lists them like the other domains: "studies: ler" and "studies: gravar (exige ler)", unchecked.
-- **Domain isolation needs no new code.** Every tool already filters by the domains of the caller's scopes, inside SQL for reads and before the lock for writes (ADR 011, ADR 017). A token with only studies scopes:
+- **Domain isolation needs no new code.** Every tool already filters by the domains of the caller's scopes, inside SQL for reads and before any file is written (ADR 011, ADR 017). A token with only studies scopes:
   - gets `not_found` from `read_entry`, `confirm_entry`, `track_items` and `set_item_status` on a health or training record, the same answer as for a missing one;
   - gets nothing from `search` and `open_items` in health or training;
   - gets `insufficient_scope` from `add_entry` in health or training.

@@ -160,8 +160,9 @@ docker compose stop brain-gateway
 
 ### On the VPS (Infra)
 
-- [ ] Rebuild the image from the merged `main` and restart `brain-gateway` and `brain-public`. The new domain needs no migration and no volume.
-- [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included. `brain-private` needs no change.
+- [ ] Do the VPS steps before the gateway steps. The studies client must not exist before every Brain service runs the new image.
+- [ ] Rebuild the image from the merged `main` and recreate **all three** services: `brain-private`, `brain-public` and `brain-gateway`. They share the `records` volume, and the old code reports every file under `studies/` as an invalid record (ADR 012). The same holds for the private eval run on the server: run it with the new image. The new domain needs no migration and no volume.
+- [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included.
 - [ ] Enable writes on `brain-gateway`, as in section 4: `--writable`, `/data/records` without `:ro`, repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
 - [ ] Run `python scripts/check-deploy.py <compose actually deployed>`.
 - [ ] Check the healthcheck: a `POST /mcp` without the header answers `401` (section 3).
@@ -184,3 +185,5 @@ docker compose stop brain-gateway
 ### Rollback
 
 Remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
+
+Do not roll back the image once a studies note exists: the old code reports every file under `studies/` as an invalid record. Rolling back this change means removing the client, not downgrading the Brain.

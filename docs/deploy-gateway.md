@@ -153,3 +153,34 @@ docker compose stop brain-gateway
 ```
 
 `brain-public` is untouched and keeps serving the connector it already serves, attachments included. Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
+
+## 8. The studies domain (ADR 023)
+
+[ADR 023](adr/023-studies-domain.md) adds a third domain, `studies`, written by a separate agent through the gateway. Every value below is a placeholder.
+
+### On the VPS (Infra)
+
+- [ ] Rebuild the image from the merged `main` and restart `brain-gateway` and `brain-public`. The new domain needs no migration and no volume.
+- [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included. `brain-private` needs no change.
+- [ ] Enable writes on `brain-gateway`, as in section 4: `--writable`, `/data/records` without `:ro`, repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
+- [ ] Run `python scripts/check-deploy.py <compose actually deployed>`.
+- [ ] Check the healthcheck: a `POST /mcp` without the header answers `401` (section 3).
+
+### On the gateway (gateway owner)
+
+- [ ] Per-tool scopes of the Brain backend:
+  - read tools (`brain_search`, `brain_read_entry`, `brain_open_items`) accept any `brain:<domain>:read`, including `brain:studies:read`;
+  - write tools (`brain_add_entry`, `brain_confirm_entry`, `brain_track_items`, `brain_set_item_status`) accept any `brain:<domain>:write`, including `brain:studies:write`.
+- [ ] Every call still forwards every `brain:` scope of the token, not one fixed scope (ADR 021).
+- [ ] A new client for the agent "Estudos e Conhecimento", for example `<studies-client-id>` with redirect URI `<agent-redirect-uri>`, granted `brain:studies:read` and `brain:studies:write` only. It must never get `brain:health:*`, `brain:training:*` or the scopes of another backend.
+- [ ] Existing gateway clients do not get the studies scopes unless the owner asks for them.
+
+### Checks after the change
+
+- [ ] With the studies client: `brain_add_entry` with `domain` `studies` and `event_type` `source` answers `pending` and a path under `studies/sources/`.
+- [ ] With the studies client: `brain_read_entry` of a health or training id answers `not_found`, and `brain_add_entry` in health or training answers `insufficient_scope`.
+- [ ] Use a throwaway test note and remove it with a Git commit in the data repository afterwards. Never paste note content into a ticket or a log.
+
+### Rollback
+
+Remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.

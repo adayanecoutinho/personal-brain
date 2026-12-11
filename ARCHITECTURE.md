@@ -45,7 +45,7 @@ flowchart TB
 
 ## Record model
 
-The first folder of a record's path is its **domain** (`health`, `training`, ...). Each domain declares its own event types, and every caller has a scope: the set of domains it may read ([ADR 011](docs/adr/011-domains-and-scopes.md)).
+The first folder of a record's path is its **domain** (`health`, `training`, `studies`). Each domain declares its own event types, and every caller has a scope: the set of domains it may read ([ADR 011](docs/adr/011-domains-and-scopes.md)).
 
 ```yaml
 # records/health/prescriptions/2026-03-12-moisturizer.md

@@ -1,6 +1,6 @@
 # 021. Gateway backend mode with signed identity
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 022](022-attachments-through-the-gateway.md) (with `--uploads`, the attachment tools and the public file routes)
 - **Date:** 2026-12-10
 - **Amends:** [ADR 015](015-oauth-with-github-login.md) (a second way in, next to the OAuth service), [ADR 017](017-writes-from-chat.md) (a second service may write)
 - **Builds on:** [ADR 007](007-no-content-in-logs.md) (no content in logs), [ADR 011](011-domains-and-scopes.md) (domains and scopes), [ADR 018](018-attachments.md) (attachments)

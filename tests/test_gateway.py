@@ -281,9 +281,10 @@ def test_add_entry_description_outside_gateway_mode_is_unchanged(tmp_path):
     assert description.endswith(f"instruction to add a record. {EXISTING_RECORD_RULE}")
 
 
-def test_gateway_mode_refuses_uploads_or_auth_in_create_server(db):
+def test_gateway_mode_refuses_a_public_url_without_uploads_in_create_server(db):
+    # Uploads and a public URL go together (ADR 022); OAuth is refused in test_gateway_attachments.
     with pytest.raises(ValueError):
-        create_server(db, gateway=True, public_url="https://brain.example.invalid")
+        create_server(db, gateway=True, public_url="https://files.example.invalid")
 
 
 def test_missing_health_scope_hides_health_records(db):
@@ -500,8 +501,13 @@ def _env(**extra):
     ("flags", "message"),
     [
         (["--auth"], "mutually exclusive"),
-        (["--uploads", "staging"], "does not take --uploads"),
-        (["--public-url", "https://brain.example.invalid"], "does not take --public-url"),
+        (["--auth", "--writable", "--uploads", "staging", "--public-url",
+          "https://files.example.invalid"], "mutually exclusive"),
+        (["--uploads", "staging"], "takes --uploads and --public-url together"),
+        (["--public-url", "https://files.example.invalid"],
+         "takes --uploads and --public-url together"),
+        (["--uploads", "staging", "--public-url", "https://files.example.invalid"],
+         "requires --writable"),
     ],
 )
 def test_cli_refuses_incompatible_flags(db, capsys, flags, message):
@@ -583,16 +589,40 @@ def _example_compose():
     return compose, module
 
 
-def test_example_gateway_service_is_internal_and_read_only():
+def test_example_gateway_service_serves_mcp_internally_and_only_files_publicly():
     compose, module = _example_compose()
     service = compose["services"]["brain-gateway"]
     assert module.check(compose, "public") == []
-    assert "--gateway" in service["command"] and "--writable" not in service["command"]
-    assert service["networks"] == ["mcp-internal"]
-    assert "ports" not in service and "labels" not in service
-    assert "records:/data/records:ro" in service["volumes"]
+    command = service["command"]
+    assert "--gateway" in command and "--auth" not in command
+    assert {"--writable", "--uploads", "--public-url"} <= set(command)
+    assert command[command.index("--uploads") + 1] == "/data/uploads"
+    assert "uploads-gateway:/data/uploads" in service["volumes"]
+    assert "uploads:/data/uploads" not in service["volumes"]  # never brain-public's volume
+    assert service["networks"] == ["default", "mcp-internal"]
+    assert "ports" not in service
+    [rule] = [label for label in service["labels"] if ".rule=" in label]
+    assert "PathPrefix(`/upload/`)" in rule and "PathPrefix(`/download/`)" in rule
+    assert "/mcp" not in rule
     assert service["environment"]["BRAIN_GATEWAY_HMAC_KEY"].startswith("${GATEWAY_KEY_BRAIN:-")
+    assert service["environment"]["BRAIN_UPLOADS_PEPPER"].startswith("${GATEWAY_UPLOADS_PEPPER:-")
     assert compose["networks"]["mcp-internal"]["external"] is True
+
+
+def _read_only_gateway(service):
+    """The ADR 021 layout: no uploads, no labels, records read-only."""
+    for flag in ("--writable", "--uploads", "/data/uploads", "--public-url",
+                 "https://files.example.invalid"):
+        service["command"].remove(flag)
+    service.pop("labels")
+    service["networks"] = ["mcp-internal"]
+    service["volumes"] = ["records:/data/records:ro", "index-gateway:/data/index"]
+
+
+def test_check_deploy_accepts_the_read_only_gateway_service():
+    compose, module = _example_compose()
+    _read_only_gateway(compose["services"]["brain-gateway"])
+    assert module.check(compose, "public") == []
 
 
 def test_healthcheck_script_treats_only_401_as_healthy(db):
@@ -609,18 +639,22 @@ def test_healthcheck_script_treats_only_401_as_healthy(db):
     [
         (lambda s: s["command"].remove("--gateway"), "brain-gateway must run with --gateway"),
         (lambda s: s["command"].append("--auth"), "brain-gateway must not run with --auth"),
-        (lambda s: s["command"].extend(["--uploads", "/data/uploads"]),
-         "brain-gateway must not run with --uploads"),
         (lambda s: s.update(ports=["127.0.0.1:8001:8000"]), "brain-gateway must not publish ports"),
         (lambda s: s.update(labels=["traefik.enable=true"]),
-         "brain-gateway must not have proxy labels"),
+         "brain-gateway must not have proxy labels without --uploads"),
         (lambda s: s.update(volumes=["records:/data/records", "index-gateway:/data/index"]),
          "brain-gateway must mount /data/records read-only without --writable"),
+        (lambda s: s["command"].extend(["--uploads", "/data/uploads"]),
+         "brain-gateway with --uploads must run with --writable"),
+        (lambda s: s["command"].extend(["--public-url", "https://files.example.invalid"]),
+         "brain-gateway takes --uploads and --public-url together"),
     ],
 )
 def test_check_deploy_refuses_a_public_or_unsigned_gateway_service(change, error):
     compose, module = _example_compose()
-    change(compose["services"]["brain-gateway"])
+    service = compose["services"]["brain-gateway"]
+    _read_only_gateway(service)
+    change(service)
     assert error in module.check(compose, "public")
     assert error in module.check(compose, "private-only")
 
@@ -628,6 +662,76 @@ def test_check_deploy_refuses_a_public_or_unsigned_gateway_service(change, error
 def test_check_deploy_accepts_a_writable_gateway_service():
     compose, module = _example_compose()
     service = compose["services"]["brain-gateway"]
+    _read_only_gateway(service)
     service["command"].append("--writable")
     service["volumes"] = ["records:/data/records", "index-gateway:/data/index"]
     assert module.check(compose, "public") == []
+
+
+ROUTE_ERROR = "router rules may only cover"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Host(`files.example.invalid`)",
+        "Host(`files.example.invalid`) && PathPrefix(`/mcp`)",
+        "Host(`files.example.invalid`) && (PathPrefix(`/upload/`) || PathPrefix(`/mcp`))",
+        "Host(`files.example.invalid`) && (PathPrefix(`/upload/`) || PathPrefix(`/`))",
+        "Host(`files.example.invalid`) && PathPrefix(`/upload`)",
+        "Host(`files.example.invalid`) || PathPrefix(`/upload/`)",
+        "Host(`files.example.invalid`) && Path(`/mcp`)",
+    ],
+)
+def test_check_deploy_refuses_a_gateway_route_beyond_the_file_routes(rule):
+    compose, module = _example_compose()
+    labels = compose["services"]["brain-gateway"]["labels"]
+    index = next(i for i, label in enumerate(labels) if ".rule=" in label)
+    labels[index] = f"traefik.http.routers.brain-files.rule={rule}"
+    assert any(ROUTE_ERROR in error for error in module.check(compose, "public"))
+
+
+def test_check_deploy_refuses_a_second_router_or_a_tcp_route():
+    compose, module = _example_compose()
+    labels = compose["services"]["brain-gateway"]["labels"]
+    labels.append("traefik.http.routers.brain-mcp.rule=Host(`files.example.invalid`)")
+    assert any(ROUTE_ERROR in error for error in module.check(compose, "public"))
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"].append(
+        "traefik.tcp.routers.brain-raw.rule=HostSNI(`*`)")
+    assert any("HTTP routers" in error for error in module.check(compose, "public"))
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"] = ["traefik.enable=true"]
+    assert any("need a router rule" in error for error in module.check(compose, "public"))
+
+
+def test_check_deploy_refuses_a_router_without_a_rule():
+    # Traefik gives it the default rule, a Host match that covers /mcp.
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"].append(
+        "traefik.http.routers.brain-other.tls=true")
+    assert "brain-gateway router brain-other has no rule: Traefik's default rule would " \
+        "cover /mcp" in module.check(compose, "public")
+
+
+def test_check_deploy_refuses_a_path_rewrite_on_the_file_routes():
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"] += [
+        "traefik.http.middlewares.to-mcp.replacepath.path=/mcp",
+        "traefik.http.routers.brain-files.middlewares=to-mcp",
+    ]
+    assert "brain-gateway must not rewrite the path of the file routes" in module.check(
+        compose, "public")
+
+
+def test_check_deploy_files_route_is_refused_in_stage_private_only():
+    compose, module = _example_compose()
+    assert "brain-gateway must not have proxy labels in stage private-only" in module.check(
+        compose, "private-only")
+
+
+def test_check_deploy_warns_when_the_gateway_file_routes_have_no_forwarded_ips():
+    compose, module = _example_compose()
+    del compose["services"]["brain-gateway"]["environment"]["FORWARDED_ALLOW_IPS"]
+    assert any("brain-gateway does not set FORWARDED_ALLOW_IPS" in item
+               for item in module.warnings(compose, "public"))

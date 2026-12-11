@@ -1,10 +1,10 @@
 # Brain behind the MCP gateway
 
-For day-to-day operation (alerts, rollback, restore) see the [runbook](runbook.md). The decision is in [ADR 021](adr/021-gateway-backend-mode.md).
+For day-to-day operation (alerts, rollback, restore) see the [runbook](runbook.md). The decisions are in [ADR 021](adr/021-gateway-backend-mode.md) and, for originals, [ADR 022](adr/022-attachments-through-the-gateway.md).
 
 This document lists the steps that only the owner of the data can take. The code in this repository does not create networks, write secrets or change the gateway configuration.
 
-`brain-gateway` is a third container from the same image. It runs `serve --transport http --gateway`. It is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port and no proxy label. `brain-public` and `brain-private` do not change.
+`brain-gateway` is a third container from the same image. It runs `serve --transport http --gateway`. Its `/mcp` is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port. With attachments (section 5) the reverse proxy routes its file routes, `/upload/` and `/download/`, and nothing else. `brain-public` and `brain-private` do not change.
 
 ## 1. Environment
 
@@ -16,6 +16,9 @@ This document lists the steps that only the owner of the data can take. The code
 | `BRAIN_MCP_ALLOWED_HOSTS` | `brain-gateway` | the `Host` the gateway sends, for example `brain-gateway:8000` |
 | `BRAIN_MCP_AUDIENCE` | `brain-gateway`, optional | default `brain`; it must equal the `aud` the gateway signs |
 | `MCP_INTERNAL_NETWORK` | the deploy environment | the real name of the shared internal network, from `docker network ls` (default `mcp-internal`) |
+| `GATEWAY_UPLOADS_PEPPER` | the deploy environment, only with attachments | at least 32 random characters; its own value, never `brain-public`'s `TOKEN_PEPPER` |
+| `BRAIN_UPLOADS_PEPPER` | `brain-gateway`, only with attachments | `${GATEWAY_UPLOADS_PEPPER}` |
+| `FORWARDED_ALLOW_IPS` | `brain-gateway`, only with attachments | the subnet of the network shared with the proxy, as for `brain-public` |
 
 Generate a key once, on the server, and keep it only in the deploy environment:
 
@@ -31,11 +34,13 @@ The service does not start without a valid key. The message names the variable a
 
 The layout is in `docker-compose.example.yml`, service `brain-gateway`:
 
-- `--gateway`, never with `--auth`, `--uploads` or `--public-url` (the service refuses to start with them);
-- only the `mcp-internal` network, declared `external: true` with `name: ${MCP_INTERNAL_NETWORK}`;
-- no `ports`, no proxy labels;
-- its own index volume (`index-gateway`);
+- `--gateway`, never with `--auth` (the service refuses to start with it);
+- the `mcp-internal` network, declared `external: true` with `name: ${MCP_INTERNAL_NETWORK}`, and, only with attachments, the network shared with the proxy;
+- no `ports`; proxy labels only for the file routes, with attachments (section 5);
+- its own index volume (`index-gateway`) and, with attachments, its own uploads volume (`uploads-gateway`);
 - `/data/records` read-only (`:ro`) unless the service runs with `--writable`.
+
+The example file shows the full layout, with writes and attachments. For a read-only gateway, drop `--writable`, `--uploads`, `--public-url`, the labels and the proxy network, and mount `/data/records` with `:ro`.
 
 Check the compose you actually deploy:
 
@@ -43,7 +48,15 @@ Check the compose you actually deploy:
 python scripts/check-deploy.py <compose actually deployed>
 ```
 
-The check fails if `brain-gateway` has proxy labels or ports, runs without `--gateway` or with `--auth` or `--uploads`, or mounts the records read-write without `--writable`.
+The check fails if `brain-gateway`:
+
+- publishes ports, runs without `--gateway` or with `--auth`;
+- mounts the records read-write without `--writable`;
+- runs `--uploads` without `--writable`, or `--uploads` and `--public-url` one without the other;
+- has proxy labels without `--uploads`;
+- with `--uploads`, has a router rule that covers anything but `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)` (optionally after `Host(...) &&`), names `/mcp`, names a router without a rule (Traefik's default rule covers every path), rewrites the path with a middleware, or uses a TCP, UDP or non-Traefik proxy label.
+
+It warns when `brain-gateway` runs `--uploads` without `FORWARDED_ALLOW_IPS`.
 
 ## 3. Healthcheck
 
@@ -74,16 +87,64 @@ Start read-only. To validate writes:
 
 Both services then write the same repository. The write lock is a file in its `.git` folder, so the two writers must share the same volume on the same host (ADR 021, section 5).
 
-Attachments are not available through the gateway. Originals still go through `brain-public`.
+## 5. Attachments through the gateway
 
-## 5. Key rotation
+Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-gateway.md)). This needs writes (section 4) first.
+
+1. **Pick the public host** of the file routes, `<BRAIN_FILES_HOST>`, and point its DNS at the reverse proxy. It is not the host of `brain-public`.
+2. **Set `GATEWAY_UPLOADS_PEPPER`** in the deploy environment. Generate it once, on the server:
+
+   ```
+   python -c "import secrets;print(secrets.token_urlsafe(32))"
+   ```
+
+3. **On `brain-gateway`:**
+   - add `--uploads /data/uploads` and `--public-url https://<BRAIN_FILES_HOST>` to the command;
+   - mount its own volume at `/data/uploads` (`uploads-gateway`), never `brain-public`'s;
+   - set `BRAIN_UPLOADS_PEPPER: ${GATEWAY_UPLOADS_PEPPER:-}` and `FORWARDED_ALLOW_IPS`.
+   The service refuses to start without a valid pepper.
+4. **Proxy rule: only `/upload/` and `/download/`.** Join `brain-gateway` to the network shared with the proxy, next to `mcp-internal`, and add Traefik labels like these (placeholders):
+
+   ```
+   traefik.enable=true
+   traefik.http.routers.brain-files.rule=Host(`<BRAIN_FILES_HOST>`) && (PathPrefix(`/upload/`) || PathPrefix(`/download/`))
+   traefik.http.routers.brain-files.tls=true
+   traefik.http.services.brain-files.loadbalancer.server.port=8000
+   traefik.docker.network=<PROXY_NETWORK>
+   ```
+
+   - The trailing slashes matter.
+   - Never route `/mcp`. It stays internal, and the assertion check still guards it.
+   - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only. A `/mcp` request with `<BRAIN_FILES_HOST>` gets 421.
+   - If a deploy tool generates the proxy labels from a domain field, do not set a domain on `brain-gateway` there: the generated router would match every path. Run the check on the compose the tool actually deploys.
+5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>`.
+6. **On the gateway side, add the three tools** with per-tool scopes, then restart the gateway:
+
+   | Public name | Scope |
+   |---|---|
+   | `brain_create_upload_link` | `brain:<domain>:write` |
+   | `brain_attach_to_entry` | `brain:<domain>:write` |
+   | `brain_create_download_link` | `brain:<domain>:read` |
+
+   The Brain checks the scopes again from the assertion. Upload and attach need the write scope and the read scope of the domain. A download needs the read scope.
+7. **Validate from the connector:**
+   - ask for an upload link and open it on the phone;
+   - send a fictional PDF and say "enviei";
+   - add or attach the record, then open the original with a download link.
+   Also check from outside that `https://<BRAIN_FILES_HOST>/mcp` answers 404 from the proxy.
+
+Uploads are bound to the assertion `sub`. A link created through one gateway client is claimed only with the same `sub`.
+
+A link lives 10 minutes and a staged file 30 minutes. `personal-brain auth revoke-all` does not apply here, because this service has no auth database. To cut every link at once, stop `brain-gateway`.
+
+## 6. Key rotation
 
 1. Generate a new key.
 2. On `brain-gateway`, set `BRAIN_GATEWAY_HMAC_KEY` to the new key and `BRAIN_GATEWAY_HMAC_KEY_PREVIOUS` to the old one. Restart it.
 3. Change the gateway's key for this backend to the new one. Restart the gateway.
 4. Remove `BRAIN_GATEWAY_HMAC_KEY_PREVIOUS` and restart `brain-gateway`.
 
-## 6. Rollback
+## 7. Rollback
 
 Stop `brain-gateway`:
 
@@ -91,4 +152,4 @@ Stop `brain-gateway`:
 docker compose stop brain-gateway
 ```
 
-`brain-public` is untouched and keeps serving the connector it already serves. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
+`brain-public` is untouched and keeps serving the connector it already serves, attachments included. Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.

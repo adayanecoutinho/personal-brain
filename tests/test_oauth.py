@@ -686,11 +686,19 @@ def _load_check_deploy():
 
 def _compose_without_labels(tmp_path):
     root, _ = _load_check_deploy()
-    text = (root / "docker-compose.example.yml").read_text(encoding="utf-8")
-    start = text.index("    labels:\n")
-    end = text.index("    restart: unless-stopped", start)
+    import yaml
+
+    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
+    for service in compose["services"].values():
+        service.pop("labels", None)  # brain-public's and brain-gateway's file route (ADR 022)
+    gateway = compose["services"]["brain-gateway"]
+    # Without its file route, brain-gateway is the read-only layout of ADR 021.
+    for flag in ("--writable", "--uploads", "/data/uploads", "--public-url",
+                 "https://files.example.invalid"):
+        gateway["command"].remove(flag)
+    gateway["volumes"] = ["records:/data/records:ro", "index-gateway:/data/index"]
     path = tmp_path / "no-labels.yml"
-    path.write_text(text[:start] + text[end:], encoding="utf-8")
+    path.write_text(yaml.safe_dump(compose), encoding="utf-8")
     return path
 
 
@@ -713,13 +721,9 @@ def test_check_deploy_private_only_rejects_labels(tmp_path):
     assert any("brain-public" in e for e in errors)
 
     bad = tmp_path / "private-labels.yml"
-    text = _compose_without_labels(tmp_path).read_text(encoding="utf-8")
-    text = text.replace(
-        "    restart: unless-stopped\n\n  brain-public:",
-        "    labels:\n      - traefik.enable=true\n    restart: unless-stopped\n\n  brain-public:",
-        1,
-    )
-    bad.write_text(text, encoding="utf-8")
+    compose = yaml.safe_load(_compose_without_labels(tmp_path).read_text(encoding="utf-8"))
+    compose["services"]["brain-private"]["labels"] = ["traefik.enable=true"]
+    bad.write_text(yaml.safe_dump(compose), encoding="utf-8")
     assert module.main(["--stage", "private-only", str(bad)]) == 1
 
 

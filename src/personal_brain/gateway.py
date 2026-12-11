@@ -12,6 +12,11 @@ a log line or a response.
 
 The verified scopes and `sub` reach the tools through a contextvar, so per-domain
 and write gating work from the assertion as they work from an OAuth token.
+
+With `--uploads` (ADR 022), a path dispatcher sits in front of the identity check. Only
+paths under `/upload/` and `/download/` go to a separate app that holds the file routes
+and nothing else; their one-time token is the credential (ADR 018). Every other path,
+`/mcp` included, goes through the identity check.
 """
 
 from __future__ import annotations
@@ -44,6 +49,10 @@ KEY_VAR = "BRAIN_GATEWAY_HMAC_KEY"
 PREVIOUS_KEY_VAR = "BRAIN_GATEWAY_HMAC_KEY_PREVIOUS"
 AUDIENCE_VAR = "BRAIN_MCP_AUDIENCE"
 ALLOWED_HOSTS_VAR = "BRAIN_MCP_ALLOWED_HOSTS"
+UPLOADS_PEPPER_VAR = "BRAIN_UPLOADS_PEPPER"
+MIN_PEPPER_CHARS = 32
+# The only paths that skip the identity check, and only with --uploads (ADR 022).
+FILE_PREFIXES = ("/upload/", "/download/")
 
 # code -> HTTP status, in the check order of the gateway's ADR 005.
 CODES = {
@@ -359,8 +368,71 @@ def http_settings(port: int, environ: Mapping[str, str] | None = None) -> tuple[
     return allowed, audience
 
 
-def build_gateway_app(server, keys, allowed_hosts, audience: str = DEFAULT_AUDIENCE, clock=None):
-    """ASGI app: stateless Streamable HTTP with JSON responses, behind the gateway assertion."""
+def uploads_pepper_from_env(environ: Mapping[str, str] | None = None) -> str:
+    """The key of the upload and download token digests. The message never carries the value."""
+    environ = os.environ if environ is None else environ
+    value = (environ.get(UPLOADS_PEPPER_VAR) or "").strip()
+    if not value:
+        raise KeyConfigError(f"{UPLOADS_PEPPER_VAR} is not set")
+    if len(value) < MIN_PEPPER_CHARS:
+        raise KeyConfigError(f"{UPLOADS_PEPPER_VAR} must have at least {MIN_PEPPER_CHARS} characters")
+    return value
+
+
+class _RouteCollector:
+    """Takes `custom_route` registrations, so the file routes live in their own app."""
+
+    def __init__(self) -> None:
+        self.routes: list = []
+
+    def custom_route(self, path, methods, name=None, include_in_schema=True):
+        from starlette.routing import Route
+
+        def decorator(endpoint):
+            self.routes.append(
+                Route(path, endpoint, methods=methods, name=name, include_in_schema=include_in_schema)
+            )
+            return endpoint
+
+        return decorator
+
+
+def build_files_app(store, records_dir):
+    """The upload page, its POST, the done page and the download route, nothing else.
+
+    Rate-limited per prefix, as on the public service (ADR 018). No MCP route lives here.
+    """
+    from starlette.applications import Starlette
+
+    from .attachment_routes import register_attachment_routes
+    from .auth.middleware import RateLimitMiddleware
+
+    collector = _RouteCollector()
+    register_attachment_routes(collector, store, records_dir)
+    return RateLimitMiddleware(Starlette(routes=collector.routes))
+
+
+class PathDispatcher:
+    """File paths to the files app; everything else, lifespan included, to the identity check."""
+
+    def __init__(self, files_app, mcp_app):
+        self.files_app = files_app
+        self.mcp_app = mcp_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and str(scope.get("path", "")).startswith(FILE_PREFIXES):
+            await self.files_app(scope, receive, send)
+            return
+        await self.mcp_app(scope, receive, send)
+
+
+def build_gateway_app(
+    server, keys, allowed_hosts, audience: str = DEFAULT_AUDIENCE, clock=None, files_app=None
+):
+    """ASGI app: stateless Streamable HTTP with JSON responses, behind the gateway assertion.
+
+    With `files_app` (ADR 022), the file paths go there and never reach the MCP app.
+    """
     from mcp.server.transport_security import TransportSecuritySettings
 
     security = TransportSecuritySettings(
@@ -372,4 +444,7 @@ def build_gateway_app(server, keys, allowed_hosts, audience: str = DEFAULT_AUDIE
         stateless_http=True, json_response=True, transport_security=security
     )
     verifier = Verifier(keys, audience=audience, **({"clock": clock} if clock else {}))
-    return IdentityMiddleware(app, verifier)
+    identity = IdentityMiddleware(app, verifier)
+    if files_app is None:
+        return identity
+    return PathDispatcher(files_app, identity)

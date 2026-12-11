@@ -174,8 +174,11 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
 ### Rolling back the gateway backend
 
 `brain-gateway` ([ADR 021](adr/021-gateway-backend-mode.md),
-[deploy-gateway.md](deploy-gateway.md)) is the Brain behind the MCP gateway. It
-has no public route, so the checks above do not reach it.
+[deploy-gateway.md](deploy-gateway.md)) is the Brain behind the MCP gateway. Its
+`/mcp` has no public route, so the checks above do not reach it. With `--uploads`
+([ADR 022](adr/022-attachments-through-the-gateway.md)) only its file routes,
+`/upload/` and `/download/`, are public. Stopping it also cuts every open upload
+and download link of this service at once.
 
 - **How you notice.** Brain tools fail through the gateway connector, the
   container is unhealthy, or a `POST /mcp` without the assertion, from the

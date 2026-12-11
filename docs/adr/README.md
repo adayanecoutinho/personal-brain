@@ -24,4 +24,5 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [018](018-attachments.md) | Original files: upload and download links | Accepted, amended by 019 |
 | [019](019-attach-to-existing-record.md) | Attach an original to an existing record | Accepted |
 | [020](020-tracking-what-was-done.md) | Tracking what was done: a checklist next to the record | Accepted |
-| [021](021-gateway-backend-mode.md) | Gateway backend mode with signed identity | Accepted |
+| [021](021-gateway-backend-mode.md) | Gateway backend mode with signed identity | Accepted, amended by 022 |
+| [022](022-attachments-through-the-gateway.md) | Attachments through the gateway | Accepted |

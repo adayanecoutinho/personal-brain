@@ -11,13 +11,17 @@ its index (/data/index) must be read-only (docs/adr/017-writes-from-chat.md). On
 brain-public writes, and brain-gateway when it runs with --writable.
 
 brain-gateway is optional (docs/adr/021-gateway-backend-mode.md). When present it must
-run with --gateway, never with --auth or --uploads, and have no proxy labels and no
-published ports. Its records are read-only unless it runs with --writable.
+run with --gateway, never with --auth, and publish no ports. Its records are read-only
+unless it runs with --writable. With --uploads (docs/adr/022-attachments-through-the-gateway.md)
+it also needs --writable and --public-url, and it may have Traefik labels whose router rules
+cover only the file routes, PathPrefix(`/upload/`) and PathPrefix(`/download/`), never /mcp.
+Without --uploads it has no proxy labels.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -103,20 +107,96 @@ def _records_writable(service: dict) -> bool:
     return "/data/records" in _writable_mounts(service)
 
 
+# The only path matchers a brain-gateway router may use (ADR 022). The trailing slash matters:
+# PathPrefix(`/upload`) would also match /uploadx.
+FILE_PATH_MATCHERS = frozenset({"PathPrefix(`/upload/`)", "PathPrefix(`/download/`)"})
+_HOST_MATCHER = re.compile(r"^Host\(`[^`]+`\)&&")
+_ROUTER_LABEL = re.compile(r"^traefik\.http\.routers\.(?P<name>[^.=]+)\.(?P<option>.+)$")
+# Middlewares that rewrite the path could map a file path onto /mcp.
+REWRITE_MIDDLEWARES = ("stripprefix", "stripprefixregex", "replacepath", "replacepathregex", "addprefix")
+
+
+def _files_only_rule(rule: str) -> bool:
+    """`[Host(`h`) && ] PathPrefix(`/upload/`) [|| PathPrefix(`/download/`)]`, parentheses optional."""
+    text = "".join(rule.split())
+    if "/mcp" in text:
+        return False
+    text = _HOST_MATCHER.sub("", text, count=1)
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1]
+    alternatives = text.split("||")
+    return bool(text) and all(item in FILE_PATH_MATCHERS for item in alternatives)
+
+
+def _label_pairs(service: dict) -> list[tuple[str, str]]:
+    pairs = []
+    for label in _labels(service):
+        key, _, value = label.partition("=")
+        pairs.append((key.strip(), value.strip()))
+    return pairs
+
+
+def check_gateway_files_route(service: dict) -> list[str]:
+    """Proxy labels of brain-gateway with --uploads: Traefik routers for the file routes only."""
+    errors: list[str] = []
+    # Every router named in a label; a router without a rule gets Traefik's default rule,
+    # a Host match that covers every path, /mcp included.
+    routers: dict[str, str | None] = {}
+    for key, value in _label_pairs(service):
+        lowered = key.lower()
+        if not any(hint in lowered for hint in PROXY_HINTS):
+            continue
+        if not lowered.startswith("traefik."):
+            errors.append(f"{GATEWAY_SERVICE} may only have Traefik labels for the file routes")
+        elif lowered.startswith(("traefik.tcp.", "traefik.udp.")):
+            errors.append(f"{GATEWAY_SERVICE} may only have HTTP routers for the file routes")
+        elif lowered.startswith("traefik.http.middlewares.") and any(
+            f".{name}." in lowered for name in REWRITE_MIDDLEWARES
+        ):
+            errors.append(f"{GATEWAY_SERVICE} must not rewrite the path of the file routes")
+        else:
+            match = _ROUTER_LABEL.match(key)
+            if match:
+                routers.setdefault(match["name"], None)
+                if match["option"] == "rule":
+                    routers[match["name"]] = value
+    if not routers:
+        errors.append(f"{GATEWAY_SERVICE} proxy labels need a router rule for the file routes")
+    for name, rule in sorted(routers.items()):
+        if rule is None:
+            errors.append(
+                f"{GATEWAY_SERVICE} router {name} has no rule: Traefik's default rule would "
+                "cover /mcp"
+            )
+        elif not _files_only_rule(rule):
+            errors.append(
+                f"{GATEWAY_SERVICE} router rules may only cover PathPrefix(`/upload/`) and "
+                "PathPrefix(`/download/`), never /mcp"
+            )
+    return errors
+
+
 def check_gateway(compose: dict) -> list[str]:
-    """brain-gateway, when present: internal only, signed identity, no public route."""
+    """brain-gateway, when present: signed identity on /mcp; public only for the file routes."""
     service = (compose.get("services") or {}).get(GATEWAY_SERVICE)
     if service is None:
         return []
     command = _command(service).split()
+    uploads = "--uploads" in command
     errors: list[str] = []
     if "--gateway" not in command:
         errors.append(f"{GATEWAY_SERVICE} must run with --gateway")
-    for flag in ("--auth", "--uploads", "--public-url"):
-        if flag in command:
-            errors.append(f"{GATEWAY_SERVICE} must not run with {flag}")
+    if "--auth" in command:
+        errors.append(f"{GATEWAY_SERVICE} must not run with --auth")
+    if uploads and "--writable" not in command:
+        errors.append(f"{GATEWAY_SERVICE} with --uploads must run with --writable")
+    if uploads != ("--public-url" in command):
+        errors.append(f"{GATEWAY_SERVICE} takes --uploads and --public-url together")
     if _has_proxy_labels(service):
-        errors.append(f"{GATEWAY_SERVICE} must not have proxy labels")
+        if uploads:
+            errors.extend(check_gateway_files_route(service))
+        else:
+            errors.append(f"{GATEWAY_SERVICE} must not have proxy labels without --uploads")
     if service.get("ports"):
         errors.append(f"{GATEWAY_SERVICE} must not publish ports")
     if _records_writable(service) and "--writable" not in command:
@@ -147,16 +227,25 @@ def warnings(compose: dict, stage: str = "public") -> list[str]:
     """Problems that do not fail the check but weaken the deploy."""
     if stage != "public":
         return []
-    public = (compose.get("services") or {}).get(PUBLIC_SERVICE)
-    if public is None:
-        return []
-    if not _environment(public).get("FORWARDED_ALLOW_IPS", "").strip():
-        message = (
+    services = compose.get("services") or {}
+    found: list[str] = []
+    public = services.get(PUBLIC_SERVICE)
+    if public is not None and not _environment(public).get("FORWARDED_ALLOW_IPS", "").strip():
+        found.append(
             f"{PUBLIC_SERVICE} does not set FORWARDED_ALLOW_IPS: behind the proxy every client "
             "shares one rate limit bucket (docs/deploy-oauth.md, section 3)"
         )
-        return [message]
-    return []
+    gateway = services.get(GATEWAY_SERVICE)
+    if (
+        gateway is not None
+        and "--uploads" in _command(gateway).split()
+        and not _environment(gateway).get("FORWARDED_ALLOW_IPS", "").strip()
+    ):
+        found.append(
+            f"{GATEWAY_SERVICE} does not set FORWARDED_ALLOW_IPS: behind the proxy every client "
+            "of the file routes shares one rate limit bucket (docs/deploy-gateway.md)"
+        )
+    return found
 
 
 def check(compose: dict, stage: str = "public") -> list[str]:

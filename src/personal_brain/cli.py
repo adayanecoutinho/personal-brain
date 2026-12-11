@@ -88,8 +88,9 @@ def main(argv: list[str] | None = None) -> int:
         "--gateway",
         action="store_true",
         help=(
-            "serve behind mcp-gateway on internal HTTP; every request needs the gateway's "
-            "signed assertion (ADR 021). Not with --auth or --uploads"
+            "serve behind mcp-gateway on internal HTTP; every MCP request needs the gateway's "
+            "signed assertion (ADR 021). Not with --auth. With --writable, --uploads and "
+            "--public-url it also serves the file routes /upload/ and /download/ (ADR 022)"
         ),
     )
     serve.add_argument("--auth-db", type=Path, help="SQLite file for tokens and clients")
@@ -297,30 +298,41 @@ def _write_side(args: argparse.Namespace):
     return refresher, Writer(args.records, refresher)
 
 
-def _gateway_config(args: argparse.Namespace) -> tuple[list[bytes], list[str], str]:
-    """Check the flags, then read keys, allowed hosts and audience from the environment.
+def _gateway_config(
+    args: argparse.Namespace,
+) -> tuple[list[bytes], list[str], str, str | None]:
+    """Check the flags, then read keys, allowed hosts, audience and, with --uploads, the
+    uploads pepper from the environment.
 
-    Raises ValueError with a fixed message that never carries a key.
+    Raises ValueError with a fixed message that never carries a key or the pepper.
     """
-    from .gateway import KeyConfigError, http_settings, keys_from_env
+    from .gateway import (
+        KeyConfigError,
+        http_settings,
+        keys_from_env,
+        uploads_pepper_from_env,
+    )
 
     if args.auth:
         raise ValueError("--gateway and --auth are mutually exclusive")
-    if args.uploads is not None:
-        raise ValueError(
-            "--gateway does not take --uploads: upload and download links need a public "
-            "route, which the gateway mode does not have"
-        )
     if args.transport != "http":
         raise ValueError("--gateway requires --transport http")
-    if args.public_url:
-        raise ValueError("--gateway does not take --public-url")
+    if (args.uploads is None) != (not args.public_url):
+        raise ValueError(
+            "--gateway takes --uploads and --public-url together: the file links point at "
+            "the public URL and the files wait in the uploads folder (ADR 022)"
+        )
+    if args.uploads is not None and not args.writable:
+        raise ValueError("--gateway with --uploads requires --writable")
+    if args.public_url and not args.public_url.startswith("https://"):
+        raise ValueError("--public-url must start with https://")
     try:
         keys = keys_from_env(os.environ)
+        pepper = uploads_pepper_from_env(os.environ) if args.uploads is not None else None
     except KeyConfigError as exc:
         raise ValueError(f"refusing to start the gateway mode: {exc}") from None
     allowed, audience = http_settings(args.port, os.environ)
-    return keys, allowed, audience
+    return keys, allowed, audience, pepper
 
 
 def _serve_gateway(
@@ -331,25 +343,58 @@ def _serve_gateway(
     keys: list[bytes],
     allowed_hosts: list[str],
     audience: str,
+    pepper: str | None,
 ) -> int:
-    """Stateless internal HTTP behind mcp-gateway (ADR 021). No public route."""
-    from .gateway import build_gateway_app
+    """Stateless internal HTTP behind mcp-gateway (ADR 021).
+
+    With --uploads, also the file routes, the only public paths of this service (ADR 022).
+    """
+    from .gateway import build_files_app, build_gateway_app
     from .server import create_server
 
+    uploads = files_app = None
+    options: dict = {}
+    if pepper is not None:
+        try:
+            options = proxy_options(os.environ)  # the rate limit must see the client
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        from .events import set_ref_key
+        from .uploads import PurgeScheduler, UploadStore
+
+        set_ref_key(pepper)  # log refs are an HMAC of the id, as on brain-public (ADR 017)
+        uploads = UploadStore(args.uploads, pepper)
+        writer.uploads = uploads
+        PurgeScheduler(uploads).start()  # hourly clean-up of unclaimed originals
+        files_app = build_files_app(uploads, writer.root)
     server = create_server(
-        args.db, domains, refresher=refresher, writer=writer, gateway=True
+        args.db,
+        domains,
+        refresher=refresher,
+        writer=writer,
+        uploads=uploads,
+        public_url=args.public_url if uploads is not None else None,
+        gateway=True,
     )
-    app = build_gateway_app(server, keys, allowed_hosts, audience)
+    app = build_gateway_app(server, keys, allowed_hosts, audience, files_app=files_app)
     print(
         f"personal-brain: gateway mode, port {args.port}, {len(allowed_hosts)} allowed hosts, "
-        f"{'writable' if writer is not None else 'read-only'}, gateway assertion required",
+        f"{'writable' if writer is not None else 'read-only'}, gateway assertion required"
+        f"{', file routes on' if files_app is not None else ''}",
         file=sys.stderr,
     )
     import uvicorn
 
     # One worker: the jti cache lives in memory. No access log: no URL reaches the logs.
     uvicorn.run(
-        app, host=args.host, port=args.port, access_log=False, log_level="warning", workers=1
+        app,
+        host=args.host,
+        port=args.port,
+        access_log=False,
+        log_level="warning",
+        workers=1,
+        **options,
     )
     return 0
 

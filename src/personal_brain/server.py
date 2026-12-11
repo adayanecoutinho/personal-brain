@@ -12,6 +12,8 @@ reading the result is the one that must not present them as facts.
 
 `allowed_domains` is the server's deployment scope (docs/adr/011-domains-and-scopes.md).
 When OAuth is on, the token scopes narrow that scope (docs/adr/015-oauth-with-github-login.md).
+In gateway mode the assertion scopes do (docs/adr/021-gateway-backend-mode.md), and the
+attachment tools come with `--uploads` (docs/adr/022-attachments-through-the-gateway.md).
 """
 
 from __future__ import annotations
@@ -154,9 +156,12 @@ def create_server(
     scope = None if allowed_domains is None else sorted(set(allowed_domains))
     scope_note = f" Domains available: {', '.join(scope)}." if scope is not None else ""
     auth_enabled = auth_provider is not None
-    if gateway and (auth_enabled or uploads is not None or public_url):
-        # Gateway mode has no public route: no OAuth, no upload or download links (ADR 021).
-        raise ValueError("gateway mode takes no auth provider, uploads or public URL")
+    if gateway and auth_enabled:
+        # Gateway mode never runs the OAuth server (ADR 021). Its only public routes are the
+        # file routes, authenticated by their one-time token (ADR 022).
+        raise ValueError("gateway mode takes no auth provider")
+    if gateway and (uploads is None) != (not public_url):
+        raise ValueError("gateway mode takes uploads and a public URL together, or neither")
 
     # WARNING keeps request-level chatter out of the logs (docs/adr/007-no-content-in-logs.md).
     server = MCPServer(
@@ -276,8 +281,8 @@ def _register_write_tools(
     types = "; ".join(
         f"{d}: {', '.join(sorted(t))}" for d, t in sorted(writable_types.items())
     )
-    if gateway:
-        # Gateway mode has no upload or attach tools (ADR 021): never name them.
+    if gateway and uploads is None:
+        # Gateway mode without --uploads has no upload or attach tools (ADR 021): never name them.
         attachments_note, existing_rule = "", ""
     else:
         attachments_note = (
@@ -436,7 +441,11 @@ def _register_write_tools(
     def create_upload_link(domain: str) -> dict:
         if domain not in _effective_write_domains(scope, auth_enabled, gateway):
             return {"error": INSUFFICIENT_SCOPE}
-        created = uploads.create_upload(domain, _subject(auth_enabled, gateway))
+        subject = _subject(auth_enabled, gateway)
+        if not subject:
+            # An assertion without `sub` binds no one: never stage an upload for "" (ADR 022).
+            return {"error": INSUFFICIENT_SCOPE}
+        created = uploads.create_upload(domain, subject)
         if isinstance(created, str):
             return {"error": created}
         token, upload_id = created

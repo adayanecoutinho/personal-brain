@@ -3,8 +3,10 @@
 # brain-public is the only service with proxy labels and must run with --auth.
 # brain-public is also a writer (ADR 017), with brain-gateway only when it runs --writable: records mounted read-write, --writable,
 # and the /data/uploads volume (ADR 018). brain-private keeps records read-only.
-# brain-gateway (ADR 021) is the second backend behind mcp-gateway: internal network only,
-# no ports, no proxy labels, and every request needs the gateway's signed assertion.
+# brain-gateway (ADR 021) is the second backend behind mcp-gateway: /mcp is reached only on
+# the internal network and every MCP request needs the gateway's signed assertion. With
+# --uploads (ADR 022) it also serves the file routes; its only proxy rule covers /upload/ and
+# /download/, never /mcp. No ports.
 # brain-public stays as it is and is the rollback until gateway writes are validated.
 
 services:
@@ -89,20 +91,47 @@ services:
       - /data/records
       - --db
       - /data/index/index.db
-      # To validate writes through the gateway: add --writable here and drop :ro on
-      # /data/records below (the repository must be owned by uid 10001, docs/deploy-gateway.md).
-      # Never --auth, --uploads or --public-url: the gateway mode has no public route.
+      # Writes and attachments through the gateway (ADR 021, ADR 022). The data repository
+      # must be owned by uid 10001 (docs/deploy-gateway.md). For a read-only gateway, drop
+      # --writable, --uploads and --public-url, mount /data/records with :ro, and remove the
+      # labels and the proxy network below.
+      - --writable
+      - --uploads
+      - /data/uploads
+      # The public origin of the file routes: https://<BRAIN_FILES_HOST>.
+      - --public-url
+      - https://files.example.invalid
+      # Never --auth: the gateway does the OAuth login.
     environment:
       # The same secret the gateway signs with for this backend (its GATEWAY_KEY_BRAIN).
       # Empty is fail-closed: the service refuses to start without a valid key, and the
       # other services still start without this variable.
       BRAIN_GATEWAY_HMAC_KEY: ${GATEWAY_KEY_BRAIN:-}
-      # The Host the gateway sends: this service name and port on mcp-internal.
+      # The Host the gateway sends: this service name and port on mcp-internal. The files
+      # host is not listed: /mcp from the proxy gets 421, and the proxy never routes it.
       BRAIN_MCP_ALLOWED_HOSTS: brain-gateway:8000
+      # Key of the upload and download token digests, at least 32 characters. Its own
+      # value, not brain-public's TOKEN_PEPPER. Empty is fail-closed.
+      BRAIN_UPLOADS_PEPPER: ${GATEWAY_UPLOADS_PEPPER:-}
+      # The subnet of the Docker network shared with the proxy, as for brain-public.
+      FORWARDED_ALLOW_IPS: "${PROXY_SUBNET:?set PROXY_SUBNET to the proxy network subnet}"
     volumes:
-      - records:/data/records:ro
+      # Read-write because of --writable. Without it, mount with :ro.
+      - records:/data/records
       - index-gateway:/data/index
+      # Its own uploads volume, never brain-public's.
+      - uploads-gateway:/data/uploads
+    labels:
+      # Only the file routes are public. The trailing slashes matter, and /mcp is never routed.
+      - traefik.enable=true
+      - traefik.http.routers.brain-files.rule=Host(`files.example.invalid`) && (PathPrefix(`/upload/`) || PathPrefix(`/download/`))
+      - traefik.http.routers.brain-files.tls=true
+      - traefik.http.services.brain-files.loadbalancer.server.port=8000
+      # The network Traefik uses to reach this service: the default network, shared with
+      # the proxy, never mcp-internal. Replace with its real name.
+      - traefik.docker.network=replace-with-proxy-network-name
     networks:
+      - default
       - mcp-internal
     healthcheck:
       # GET /health answers 405 in this mode. A POST to /mcp without the assertion must
@@ -132,6 +161,7 @@ volumes:
   index-gateway:
   auth:
   uploads:
+  uploads-gateway:
 
 networks:
   # Created by the gateway deployment and shared with it. Never the proxy network.

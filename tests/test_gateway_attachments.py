@@ -76,6 +76,13 @@ def setup(tmp_path):
     return Setup(tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def _no_global_ref_key():
+    # serve sets the log ref key, a module global; keep it out of the other tests.
+    with patch("personal_brain.events.set_ref_key") as set_ref_key:
+        yield set_ref_key
+
+
 # --- tools --------------------------------------------------------------------------
 
 

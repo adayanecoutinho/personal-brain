@@ -67,7 +67,7 @@ The tools themselves do not need a new design. A link is a URL with a one-time t
   The trailing slashes matter: `PathPrefix(`/upload`)` would also match `/uploadx`.
 - **`/mcp` stays internal.** The gateway reaches it on `mcp-internal`, and the assertion check still guards it. No proxy rule may name `/mcp`.
 - **`brain-gateway` joins the proxy network** for the file routes, next to `mcp-internal`. It still publishes no port.
-- `scripts/check-deploy.py` allows proxy labels on `brain-gateway` only with `--uploads`. Then every Traefik router rule may only use `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)`, optionally after `Host(...) &&`. Any other matcher, a mention of `/mcp`, a TCP or UDP router, or a non-Traefik proxy label fails the check. It also checks that `--uploads` comes with `--writable` and `--public-url`.
+- `scripts/check-deploy.py` allows proxy labels on `brain-gateway` only with `--uploads`. Then every Traefik router rule may only use `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)`, optionally after `Host(...) &&`. Any other matcher, a mention of `/mcp`, a router without a rule (Traefik would give it its default `Host` rule, which covers every path), a path-rewriting middleware, a TCP or UDP router, or a non-Traefik proxy label fails the check. It also checks that `--uploads` comes with `--writable` and `--public-url`.
 
 ### 6. What this changes in ADR 021
 

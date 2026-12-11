@@ -54,7 +54,7 @@ The check fails if `brain-gateway`:
 - mounts the records read-write without `--writable`;
 - runs `--uploads` without `--writable`, or `--uploads` and `--public-url` one without the other;
 - has proxy labels without `--uploads`;
-- with `--uploads`, has a router rule that covers anything but `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)` (optionally after `Host(...) &&`), names `/mcp`, or uses a TCP, UDP or non-Traefik proxy label.
+- with `--uploads`, has a router rule that covers anything but `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)` (optionally after `Host(...) &&`), names `/mcp`, names a router without a rule (Traefik's default rule covers every path), rewrites the path with a middleware, or uses a TCP, UDP or non-Traefik proxy label.
 
 It warns when `brain-gateway` runs `--uploads` without `FORWARDED_ALLOW_IPS`.
 
@@ -116,6 +116,7 @@ Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-
    - The trailing slashes matter.
    - Never route `/mcp`. It stays internal, and the assertion check still guards it.
    - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only. A `/mcp` request with `<BRAIN_FILES_HOST>` gets 421.
+   - If a deploy tool generates the proxy labels from a domain field, do not set a domain on `brain-gateway` there: the generated router would match every path. Run the check on the compose the tool actually deploys.
 5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>`.
 6. **On the gateway side, add the three tools** with per-tool scopes, then restart the gateway:
 

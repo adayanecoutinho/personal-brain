@@ -111,7 +111,9 @@ def _records_writable(service: dict) -> bool:
 # PathPrefix(`/upload`) would also match /uploadx.
 FILE_PATH_MATCHERS = frozenset({"PathPrefix(`/upload/`)", "PathPrefix(`/download/`)"})
 _HOST_MATCHER = re.compile(r"^Host\(`[^`]+`\)&&")
-_ROUTER_RULE = re.compile(r"^traefik\.http\.routers\.[^.=]+\.rule$")
+_ROUTER_LABEL = re.compile(r"^traefik\.http\.routers\.(?P<name>[^.=]+)\.(?P<option>.+)$")
+# Middlewares that rewrite the path could map a file path onto /mcp.
+REWRITE_MIDDLEWARES = ("stripprefix", "stripprefixregex", "replacepath", "replacepathregex", "addprefix")
 
 
 def _files_only_rule(rule: str) -> bool:
@@ -137,7 +139,9 @@ def _label_pairs(service: dict) -> list[tuple[str, str]]:
 def check_gateway_files_route(service: dict) -> list[str]:
     """Proxy labels of brain-gateway with --uploads: Traefik routers for the file routes only."""
     errors: list[str] = []
-    rules = []
+    # Every router named in a label; a router without a rule gets Traefik's default rule,
+    # a Host match that covers every path, /mcp included.
+    routers: dict[str, str | None] = {}
     for key, value in _label_pairs(service):
         lowered = key.lower()
         if not any(hint in lowered for hint in PROXY_HINTS):
@@ -146,12 +150,25 @@ def check_gateway_files_route(service: dict) -> list[str]:
             errors.append(f"{GATEWAY_SERVICE} may only have Traefik labels for the file routes")
         elif lowered.startswith(("traefik.tcp.", "traefik.udp.")):
             errors.append(f"{GATEWAY_SERVICE} may only have HTTP routers for the file routes")
-        elif _ROUTER_RULE.match(key):
-            rules.append(value)
-    if not rules:
+        elif lowered.startswith("traefik.http.middlewares.") and any(
+            f".{name}." in lowered for name in REWRITE_MIDDLEWARES
+        ):
+            errors.append(f"{GATEWAY_SERVICE} must not rewrite the path of the file routes")
+        else:
+            match = _ROUTER_LABEL.match(key)
+            if match:
+                routers.setdefault(match["name"], None)
+                if match["option"] == "rule":
+                    routers[match["name"]] = value
+    if not routers:
         errors.append(f"{GATEWAY_SERVICE} proxy labels need a router rule for the file routes")
-    for rule in rules:
-        if not _files_only_rule(rule):
+    for name, rule in sorted(routers.items()):
+        if rule is None:
+            errors.append(
+                f"{GATEWAY_SERVICE} router {name} has no rule: Traefik's default rule would "
+                "cover /mcp"
+            )
+        elif not _files_only_rule(rule):
             errors.append(
                 f"{GATEWAY_SERVICE} router rules may only cover PathPrefix(`/upload/`) and "
                 "PathPrefix(`/download/`), never /mcp"

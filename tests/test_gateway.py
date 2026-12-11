@@ -705,6 +705,25 @@ def test_check_deploy_refuses_a_second_router_or_a_tcp_route():
     assert any("need a router rule" in error for error in module.check(compose, "public"))
 
 
+def test_check_deploy_refuses_a_router_without_a_rule():
+    # Traefik gives it the default rule, a Host match that covers /mcp.
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"].append(
+        "traefik.http.routers.brain-other.tls=true")
+    assert "brain-gateway router brain-other has no rule: Traefik's default rule would " \
+        "cover /mcp" in module.check(compose, "public")
+
+
+def test_check_deploy_refuses_a_path_rewrite_on_the_file_routes():
+    compose, module = _example_compose()
+    compose["services"]["brain-gateway"]["labels"] += [
+        "traefik.http.middlewares.to-mcp.replacepath.path=/mcp",
+        "traefik.http.routers.brain-files.middlewares=to-mcp",
+    ]
+    assert "brain-gateway must not rewrite the path of the file routes" in module.check(
+        compose, "public")
+
+
 def test_check_deploy_files_route_is_refused_in_stage_private_only():
     compose, module = _example_compose()
     assert "brain-gateway must not have proxy labels in stage private-only" in module.check(

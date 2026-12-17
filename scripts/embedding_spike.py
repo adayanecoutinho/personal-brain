@@ -189,6 +189,7 @@ class Hybrid:
         self.query_vectors: dict[str, object] = {}
         self.mode = "off"
         self.floor = 1.0
+        self.memo: dict[tuple, tuple] = {}
 
     def query_vector(self, query: str):
         if query not in self.query_vectors:
@@ -223,13 +224,21 @@ class Hybrid:
 
     def search(self, db, query, limit=5, domains=None, date_from=None, date_to=None,
                review_status=None, event_type=None):
-        keyword = self.kw.search(
-            db, query, self.kw.MAX_LIMIT, domains, date_from=date_from, date_to=date_to,
-            review_status=review_status, event_type=event_type,
-        )
-        if self.mode == "off" or not self.kw._tokens(query) or event_type:
+        # The sweep repeats each search once per floor: both lists are computed once.
+        key = (query, None if domains is None else tuple(sorted(domains)),
+               date_from, date_to, review_status, event_type)
+        if key not in self.memo:
+            keyword = self.kw.search(
+                db, query, self.kw.MAX_LIMIT, domains, date_from=date_from, date_to=date_to,
+                review_status=review_status, event_type=event_type,
+            )
+            scored = None
+            if self.kw._tokens(query) and not event_type:
+                scored = self.similarities(query, domains, date_from, date_to, review_status)
+            self.memo[key] = (keyword, scored)
+        keyword, scored = self.memo[key]
+        if self.mode == "off" or scored is None:
             return keyword[:limit]  # filter-only searches never use vectors (ADR 024, section 1)
-        scored = self.similarities(query, domains, date_from, date_to, review_status)
         vector = [r for sim, r in scored if sim >= self.floor][:FUSION_DEPTH]
         if self.mode == "fill":
             results = keyword[:limit]

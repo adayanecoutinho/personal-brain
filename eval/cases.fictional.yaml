@@ -321,3 +321,84 @@ cases:
     query: vitamin D 2,000
     expected_ids: [rx-2026-05-08-vitamin-d]
     expected_status: confirmed
+
+  # --- Portuguese (ADR 024): fictional records in examples/records/health/pt-br ---
+  # Paraphrases: true synonyms that no keyword or prefix rule can match. They mirror
+  # the English paraphrase cases and stay informational, like them.
+  - id: pt-para-medico-estomago
+    category: paraphrase_pt
+    question: Quando fui ao médico do estômago?
+    query: médico do estômago
+    expected_ids: [pt-enc-2021-03-10-gastro]
+    gating: false
+
+  - id: pt-para-especialista-pele
+    category: paraphrase_pt
+    question: Quando fui ao especialista de pele?
+    query: especialista de pele
+    expected_ids: [pt-enc-2021-06-15-derm]
+    gating: false
+
+  - id: pt-para-remedio-azia
+    category: paraphrase_pt
+    question: Que remédio eu tomei para azia?
+    query: remédio para azia
+    expected_ids: [pt-use-2021-04-omeprazol]
+    gating: false
+
+  - id: pt-para-remedio-refluxo
+    category: paraphrase_pt
+    question: Qual remédio foi receitado para o refluxo?
+    query: remédio receitado para refluxo
+    expected_ids: [pt-rx-2021-03-10-omeprazol]
+    gating: false
+
+  - id: pt-para-exame-sangue
+    category: paraphrase_pt
+    question: Qual foi o resultado do meu exame de sangue?
+    query: exame de sangue
+    expected_ids: [pt-exam-2021-08-02-hemograma]
+    gating: false
+
+  - id: pt-para-medico-olhos
+    category: paraphrase_pt
+    question: Quando fui ao médico dos olhos?
+    query: médico dos olhos
+    expected_ids: [pt-enc-2021-09-oftalmo]
+    gating: false
+
+  - id: pt-para-creme-pele-seca
+    category: paraphrase_pt
+    question: Que creme foi receitado para pele seca?
+    query: creme para pele seca
+    expected_ids: [pt-rx-2021-06-15-hidratante]
+    gating: false
+
+  - id: pt-para-imagem-barriga
+    category: paraphrase_pt
+    question: Tem algum exame de imagem da barriga sem resultado?
+    query: exame de imagem da barriga
+    expected_ids: [pt-exam-2021-10-20-ultrassom]
+    expected_status: pending
+    gating: false
+
+  # Near misses: close in meaning to a record, but no record answers them. They must
+  # stay empty in every mode; with vectors they test the similarity floor. Gating,
+  # like the English no_answer cases they mirror.
+  - id: pt-none-ressonancia
+    category: no_answer
+    question: Quando fiz ressonância?
+    query: ressonância
+    expect_empty: true
+
+  - id: pt-none-cardiologista
+    category: no_answer
+    question: Já fui ao cardiologista?
+    query: cardiologista
+    expect_empty: true
+
+  - id: pt-none-colonoscopia
+    category: no_answer
+    question: Quando fiz colonoscopia?
+    query: colonoscopia
+    expect_empty: true

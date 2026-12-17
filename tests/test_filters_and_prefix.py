@@ -30,7 +30,8 @@ def test_invalid_filter_values_raise(db):
 
 def test_prefix_finds_word_variants(db):
     ids = [r["id"] for r in search(db, "dermatologist")]
-    assert ids == ["enc-2026-03-12-derm"]
+    # The stem also reaches the Portuguese fictional record ("dermatologia", ADR 024).
+    assert ids == ["enc-2026-03-12-derm", "pt-enc-2021-06-15-derm"]
 
 
 def test_exact_matches_come_before_prefix_matches(db):

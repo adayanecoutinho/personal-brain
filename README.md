@@ -52,7 +52,7 @@ The full reasoning is in 20 ADRs in [docs/adr](docs/adr/). The ones that shaped 
 
 ## Results
 
-- **Retrieval, measured on every push:** 31/31 gating cases, 0 scope violations and an MRR of 0.981 on the fictional evaluation set. The same eval runs on the server against a private set built from my real questions ([Evaluation](#evaluation)).
+- **Retrieval, measured on every push:** 34/34 gating cases, 0 scope violations and an MRR of 0.981 on the fictional evaluation set. The same eval runs on the server against a private set built from my real questions ([Evaluation](#evaluation)).
 - **Known limit:** true synonyms ("stomach doctor" for gastroenterology) still fail, 0/3. They stay in the eval as the evidence any move to semantic search has to beat.
 - **Restore tested with the real data:** the encrypted off-site backup was restored into an isolated environment, and every file matched by `sha256`. It took 64 seconds for 55.8 MB, from download to a rebuilt index.
 - **Operations:** a public availability check every 5 minutes, with an email alert. A failure test proved the alert arrives. Rollback, login and restore procedures are in the [runbook](docs/runbook.md).
@@ -158,15 +158,16 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | prescription vs use | 3/3 | yes |
 | exams | 3/3 | yes |
 | pending data | 2/2 | yes |
-| no answer | 2/2 | yes |
+| no answer (three of them in Portuguese) | 5/5 | yes |
 | scope (least privilege) | 4/4 | yes |
 | word variants (prefix) | 2/2 | yes |
 | timeline (period filter) | 3/3 | yes |
 | writes (added, then searched) | 4/4 | yes |
 | tracking (checklists, ADR 020) | 4/4 | yes |
 | paraphrases | 0/3 | no, informational |
+| paraphrases in Portuguese (ADR 024) | 0/8 | no, informational |
 
-**31/31 gating cases, 0 scope violations, MRR 0.981.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail: that is the measured limit of keyword search, and the evidence any move to semantic search has to beat.
+**34/34 gating cases, 0 scope violations, MRR 0.981.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail, in English and in Portuguese ("médico do estômago"): that is the measured limit of keyword search, and the evidence any move to semantic search has to beat ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)). The Portuguese near misses ("ressonância" when only an ultrasound order exists) must stay empty in every mode.
 
 ## Tools
 

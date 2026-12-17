@@ -1,11 +1,12 @@
-Cases: 34 · gating passed: 31/31 · scope violations: 0 · MRR: 0.981
+Cases: 45 · gating passed: 34/34 · scope violations: 0 · MRR: 0.981
 
 | Category | Passed | Gating |
 |---|---|---|
 | encounters | 4/4 | yes |
 | exams | 3/3 | yes |
-| no_answer | 2/2 | yes |
+| no_answer | 5/5 | yes |
 | paraphrase | 0/3 | no (informational) |
+| paraphrase_pt | 0/8 | no (informational) |
 | pending | 2/2 | yes |
 | prescription_vs_use | 3/3 | yes |
 | scope | 4/4 | yes |

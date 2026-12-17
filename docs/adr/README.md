@@ -27,3 +27,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [021](021-gateway-backend-mode.md) | Gateway backend mode with signed identity | Accepted, amended by 022 |
 | [022](022-attachments-through-the-gateway.md) | Attachments through the gateway | Accepted |
 | [023](023-studies-domain.md) | A studies domain for study notes | Accepted |
+| [024](024-hybrid-search-and-answer-evaluation.md) | Hybrid search and answer evaluation | Proposed |

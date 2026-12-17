@@ -196,6 +196,12 @@ def main(argv: list[str] | None = None) -> int:
         help="also fail when fewer paraphrase cases pass, as a share of them, e.g. 2/3",
     )
 
+    answers = sub.add_parser("answer-eval", help="run the answer evaluation, level 1 (ADR 024)")
+    answers.add_argument("--answers", type=Path, required=True)
+    answers.add_argument("--records", type=Path, required=True)
+    answers.add_argument("--json", type=Path, help="write the full report here")
+    _add_semantic_options(answers)
+
     check = sub.add_parser("check-logs", help="verify that query terms never reach the logs")
     check.add_argument("--url", required=True, help="MCP endpoint, e.g. http://127.0.0.1:8000/mcp")
     source = check.add_mutually_exclusive_group(required=True)
@@ -211,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to a legacy code page
 
     semantic = None
-    if args.command in ("build", "eval"):
+    if args.command in ("build", "eval", "answer-eval"):
         semantic = _semantic_or_none(args)
         if semantic is False:
             return 1
@@ -327,6 +333,28 @@ def main(argv: list[str] | None = None) -> int:
         for gate in gates:
             print(f"GATE {gate}")
         return 0 if is_passing(report) and not gates else 1
+
+    if args.command == "answer-eval":
+        import tempfile
+
+        from .answer_eval import evaluate_answers, load_answers
+        from .answer_eval import is_passing as answers_pass
+        from .answer_eval import to_markdown as answers_markdown
+
+        questions = load_answers(args.answers)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "answers.db"
+            if _build(args.records, db, semantic=semantic) != 0:
+                return 1
+            report = evaluate_answers(db, questions, semantic=semantic)
+        print(answers_markdown(report))
+        # Question ids and reason codes only, never a question or record content.
+        for failure in report["failures"]:
+            tag = "FAIL" if failure["gating"] else "info"
+            print(f"{tag} {failure['id']}: {', '.join(failure['reasons'])}")
+        if args.json:
+            args.json.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return 0 if answers_pass(report) else 1
 
     if args.command == "check-logs":
         from .logcheck import run_check

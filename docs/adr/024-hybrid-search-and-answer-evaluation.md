@@ -230,6 +230,8 @@ With `off`, search results are byte for byte the ones before this change (a gold
 
 **The English synonym target of section 5 (at least 2/3) is not met.** "skin specialist" (0.828) and "heartburn medicine" (0.809) sit below the highest near miss (0.845). Any floor low enough to find them turns at least four gating cases with an empty answer into wrong answers (30/34 at a floor of 0.82), and the floor is not lowered for them. CI gates the `on` mode on 34/34, 0 scope violations, MRR at least 0.981, and at least 2/3 of the 11 paraphrase cases in both languages (9/11 today). **Turning the flag on in production waits for the owner's decision on this gap.**
 
+**Answer eval, level 1,** in CI on `eval/answers.fictional.yaml` (13 questions, 3 of them marked `needs_semantic`, gating only with `on`): 10/10 gating with `off`, 13/13 with `on`, 0 scope violations. Level 2 is not run yet.
+
 **Cost, measured in a local Linux container** (the image of this repository, 4 CPUs; not the server). Two record sets: the 24 fictional examples, which are short, and 200 synthetic fictional notes of about 512 tokens each, generated for the measurement and not committed.
 
 | Resource | `off` | `on` |

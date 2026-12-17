@@ -20,6 +20,10 @@ jobs:
         run: |
           uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records \
             --semantic off --min-mrr 0.981
+      - name: Answer evaluation, level 1, keyword only (fictional key, ADR 024)
+        run: |
+          uv run personal-brain answer-eval --answers eval/answers.fictional.yaml \
+            --records examples/records --semantic off
       - name: Embedding model cache (pinned revision, ADR 024)
         uses: actions/cache@v4
         with:
@@ -36,6 +40,10 @@ jobs:
           HF_HUB_OFFLINE=1 uv run personal-brain eval --cases eval/cases.fictional.yaml \
             --records examples/records --semantic on --model-dir ~/models/multilingual-e5-small \
             --min-mrr 0.981 --min-paraphrases 2/3
+      - name: Answer evaluation, level 1, hybrid (fictional key, ADR 024)
+        run: |
+          HF_HUB_OFFLINE=1 uv run personal-brain answer-eval --answers eval/answers.fictional.yaml \
+            --records examples/records --semantic on --model-dir ~/models/multilingual-e5-small
 
   container:
     # Builds the image, runs it on fictional records and checks that query terms never reach the logs.

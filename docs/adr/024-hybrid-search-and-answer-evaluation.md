@@ -1,6 +1,6 @@
 # 024. Hybrid search and answer evaluation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-17
 - **Amends:** [ADR 003](003-sqlite-fts5-index.md) (a vector table in the index), [ADR 013](013-evaluation.md) (new eval modes and an answer eval), [ADR 014](014-prefix-matching-and-filters.md) (how results are ranked)
 - **Builds on:** [ADR 007](007-no-content-in-logs.md) (no content in logs), [ADR 009](009-public-code-private-data.md) (public code, private data), [ADR 010](010-container-deployment.md) (container deployment), [ADR 011](011-domains-and-scopes.md) (domains and scopes), [ADR 017](017-writes-from-chat.md) (writes and index refresh)

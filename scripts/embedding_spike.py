@@ -502,6 +502,9 @@ def to_markdown(results: list[dict]) -> str:
             f" MRR {base['mrr']}, paraphrases en {_pair(base['paraphrase_en'])}"
             f" pt {_pair(base['paraphrase_pt'])}, expect_empty {_pair(base['expect_empty'])}"
         )
+        if base["paraphrase_en"][1] + base["paraphrase_pt"][1] == 0:
+            out.append("\nNo case in category paraphrase or paraphrase_pt: the floor columns"
+                       " show safe floors only, not a calibrated choice.")
         nm, pm, gm = sep["near_miss_max"], sep["paraphrase_min"], sep["gating_answer_min"]
         out.append(
             "\nSimilarity: highest near miss "
@@ -574,7 +577,8 @@ def main() -> int:
     parser.add_argument("--repeat", type=int, default=3, help="latency passes over the queries")
     parser.add_argument("--floor-min", type=float, default=0.0)
     parser.add_argument("--floor-max", type=float, default=0.99)
-    parser.add_argument("--floor-step", type=float, default=0.01)
+    parser.add_argument("--floor-step", type=float, default=0.002,
+                        help="fine enough for models whose similarities sit in a narrow band (e5)")
     parser.add_argument("--cache-dir", default=str(Path(tempfile.gettempdir()) / "pb-spike-models"),
                         help="where model files are downloaded (outside the repository)")
     parser.add_argument("--anonymize-cases", action="store_true",

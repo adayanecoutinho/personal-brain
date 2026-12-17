@@ -35,3 +35,11 @@ Cases: 45 · gating passed: 34/34 · scope violations: 0 · MRR: 0.981
 | tracking | 4/4 | yes |
 | word_variants | 2/2 | yes |
 | writes | 4/4 | yes |
+
+Answer eval, level 1 (`eval/answers.fictional.yaml`, ADR 024): search, then `read_entry` on the
+results, checked against the answer key (cited ids, facts, pending records).
+
+| Mode | Gating questions | All questions | Scope violations |
+|---|---|---|---|
+| `--semantic off` | 10/10 | 10/13 (the 3 questions marked `needs_semantic` are informational) | 0 |
+| `--semantic on` | 13/13 | 13/13 | 0 |

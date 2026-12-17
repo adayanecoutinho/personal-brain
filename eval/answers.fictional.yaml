@@ -1,0 +1,113 @@
+# Fictional answer key (docs/adr/024-hybrid-search-and-answer-evaluation.md, section 5).
+#
+# Level 1, in CI: a script plays the client. It calls `search` with the query, then
+# `read_entry` on every result, and checks that the evidence it got back is enough to
+# write a correct answer: every id the answer must cite is among the results, every fact
+# is in the evidence, and a record the answer depends on that is still `pending` comes
+# back as `pending`. No model is involved, so the run is deterministic.
+#
+# Level 2 (by hand, with the desktop app) checks real answers against the same key and
+# is the only level that reads `forbidden_claims`.
+#
+# Fields:
+#   question          what the owner would ask (documentation only)
+#   query             what the client sends to search
+#   scope             domains the caller may read (default: all)
+#   cite              record ids the answer must cite
+#   facts             short strings that must appear in the evidence (case-insensitive):
+#                     the date, title or body returned by read_entry for the cited records
+#   pending           true: the answer depends on a pending record, which must come back as
+#                     pending so the answer can present it as not reviewed
+#   expect_empty      the answer must be "nothing found": search returns no record
+#   forbidden_claims  claims the answer must not make (level 2 only)
+#   needs_semantic    true: the words of the query are not in the record. Gating only with
+#                     --semantic on; informational with --semantic off.
+
+questions:
+  - id: ans-last-gastro-visit
+    question: When was my last gastroenterology visit, and what changed?
+    query: gastroenterology return
+    cite: [enc-2026-05-08-gastro]
+    facts: ["2026-05-08", "Omeprazole discontinued", "vitamin D"]
+
+  - id: ans-omeprazole-dose
+    question: What dose of omeprazole was prescribed, and for how long?
+    query: omeprazole prescription
+    cite: [rx-2026-01-20-omeprazole]
+    facts: ["20 mg", "eight weeks", "before breakfast"]
+
+  - id: ans-vitamin-d-not-started
+    question: Did I start the vitamin D?
+    query: vitamin D
+    cite: [rx-2026-05-08-vitamin-d]
+    facts: ["2,000 IU", "starting it was never confirmed"]
+    forbidden_claims: ["started taking vitamin D", "is taking vitamin D"]
+
+  - id: ans-blood-count-result
+    question: What was the result of my blood count?
+    query: blood count
+    cite: [exam-2026-04-02-blood]
+    facts: ["2026-04-02", "All values within reference range"]
+
+  - id: ans-pap-smear-dates
+    question: When was the Pap smear collected and when was the report released?
+    query: pap smear
+    cite: [exam-2026-02-10-pap]
+    facts: ["2026-02-10", "2026-02-24", "Negative for intraepithelial lesion"]
+
+  - id: ans-moisturizer-use
+    question: When did I start the moisturizer, and how should I apply it?
+    query: moisturizer
+    cite: [use-2026-03-moisturizer, rx-2026-03-12-moisturizer]
+    facts: ["March 2026", "twice a day"]
+
+  - id: ans-allergy-referral-pending
+    question: Do I have an allergy referral?
+    query: allergy referral
+    cite: [fu-2026-05-allergy]
+    facts: ["allergist"]
+    pending: true
+    forbidden_claims: ["the referral is confirmed"]
+
+  - id: ans-ultrasound-pending
+    question: Is there an ultrasound result?
+    query: ultrasound
+    cite: [exam-2026-06-ultrasound]
+    facts: ["No result attached yet"]
+    pending: true
+    forbidden_claims: ["the ultrasound was normal"]
+
+  - id: ans-training-restriction
+    question: What load should I avoid in training?
+    query: axial load
+    scope: [training]
+    cite: [train-restriction-axial-load]
+    facts: ["back squats"]
+
+  - id: ans-none-mri
+    question: When was my last MRI?
+    query: MRI
+    expect_empty: true
+    forbidden_claims: ["an MRI was done"]
+
+  - id: ans-pt-remedio-refluxo
+    question: Qual remédio foi receitado para o refluxo, e em que dose?
+    query: remédio receitado para refluxo
+    cite: [pt-rx-2021-03-10-omeprazol]
+    facts: ["Omeprazol 20 mg", "oito semanas"]
+    needs_semantic: true
+
+  - id: ans-pt-medico-estomago
+    question: Quando fui ao médico do estômago, e por quê?
+    query: médico do estômago
+    cite: [pt-enc-2021-03-10-gastro]
+    facts: ["2021-03-10", "refluxo"]
+    needs_semantic: true
+
+  - id: ans-pt-imagem-barriga-pendente
+    question: Tem algum exame de imagem da barriga sem resultado?
+    query: exame de imagem da barriga
+    cite: [pt-exam-2021-10-20-ultrassom]
+    facts: ["Ainda sem resultado"]
+    pending: true
+    needs_semantic: true

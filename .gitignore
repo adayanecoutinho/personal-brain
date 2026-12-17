@@ -16,3 +16,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Embedding model files, fetched by scripts/fetch_model.py (ADR 024)
+models/

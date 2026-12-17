@@ -3,6 +3,10 @@
 The index is derived data: it can be deleted and rebuilt at any time without
 losing information. A rebuild writes a new file and swaps it in atomically, so a
 failed build never replaces a working index. See docs/adr/003-sqlite-fts5-index.md.
+
+With `--semantic on` the same file also gets `records_vec`, one vector per record with the
+same rowid, built in the same temporary file and swapped in by the same rename, so the
+vectors can never be out of step with the text (docs/adr/024-hybrid-search-and-answer-evaluation.md).
 """
 
 from __future__ import annotations
@@ -10,11 +14,17 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .filetypes import UNKNOWN_TYPE, detect_file_type
 from .records import Record, attachment_path, load_records
 from .search import date_bounds
+
+if TYPE_CHECKING:
+    from .semantic import EmbedStats, SemanticConfig
 
 SCHEMA = """
 CREATE TABLE records (
@@ -43,6 +53,13 @@ CREATE VIRTUAL TABLE records_fts USING fts5(
 );
 """
 
+VECTOR_SCHEMA = """
+CREATE TABLE records_vec (
+    rowid INTEGER PRIMARY KEY,  -- same rowid as records
+    vector BLOB NOT NULL        -- float32, L2-normalised
+);
+"""
+
 
 def _attachments_json(records_dir: Path, record: Record) -> str:
     """Name, detected type and size of each original. The bytes are never indexed."""
@@ -60,9 +77,31 @@ def _attachments_json(records_dir: Path, record: Record) -> str:
     return json.dumps(items)
 
 
-def build_index(records_dir: Path, db_path: Path) -> int:
-    """Rebuild the index from `records_dir`. Returns the number of records indexed."""
+def build_index(
+    records_dir: Path,
+    db_path: Path,
+    semantic: SemanticConfig | None = None,
+    on_embed: Callable[[EmbedStats, float], None] | None = None,
+) -> int:
+    """Rebuild the index from `records_dir`. Returns the number of records indexed.
+
+    With `semantic`, records are embedded (only cache misses) before anything is written,
+    and `on_embed` receives the counts and the seconds it took. No text is passed to it.
+    """
     records = load_records(records_dir)  # validation happens before anything is written
+
+    vectors: list[bytes] | None = None
+    if semantic is not None:
+        from .semantic import cache_path_for, vectors_for
+
+        started = time.perf_counter()
+        vectors, stats = vectors_for(
+            semantic.embedder,
+            [(r.sha256, r.title, r.body) for r in records],
+            cache_path_for(db_path),
+        )
+        if on_embed is not None:
+            on_embed(stats, time.perf_counter() - started)
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = db_path.with_name(db_path.name + ".building")
@@ -89,6 +128,13 @@ def build_index(records_dir: Path, db_path: Path) -> int:
             ],
         )
         conn.execute("INSERT INTO records_fts(records_fts) VALUES ('rebuild')")
+        if vectors is not None:
+            conn.executescript(VECTOR_SCHEMA)
+            by_id = {r.id: vector for r, vector in zip(records, vectors, strict=True)}
+            conn.executemany(
+                "INSERT INTO records_vec (rowid, vector) VALUES (?, ?)",
+                [(rowid, by_id[record_id]) for rowid, record_id in conn.execute("SELECT rowid, id FROM records")],
+            )
         conn.commit()
     except Exception:
         conn.close()

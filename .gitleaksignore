@@ -1,0 +1,6 @@
+# sha256 checksums of the public embedding model files (ADR 024), not secrets. gitleaks'
+# generic-api-key rule matches them because the file names contain "token". These
+# fingerprints cover the commit that added them; the lines also carry gitleaks:allow.
+c0ae9abc656e0f83c0b858d16149b007a74f494a:src/personal_brain/semantic.py:generic-api-key:39
+c0ae9abc656e0f83c0b858d16149b007a74f494a:src/personal_brain/semantic.py:generic-api-key:40
+c0ae9abc656e0f83c0b858d16149b007a74f494a:src/personal_brain/semantic.py:generic-api-key:41

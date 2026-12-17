@@ -12,11 +12,21 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+# Hybrid search, `--semantic on` (docs/adr/024-hybrid-search-and-answer-evaluation.md).
+# ONNX Runtime on CPU through fastembed; no PyTorch. Without it, `--semantic on` refuses to
+# start and `--semantic off` works as before.
+semantic = [
+    "fastembed==0.10.0",
+    "numpy>=1.26",
+]
+
 [project.scripts]
 personal-brain = "personal_brain.cli:main"
 
 [dependency-groups]
 dev = [
+    "numpy>=1.26",  # the semantic tests use a fake embedder, no model
     "pytest>=8",
     "ruff>=0.17.6",
 ]

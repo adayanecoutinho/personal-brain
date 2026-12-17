@@ -322,7 +322,10 @@ exists only in the damaged folder. Recover those commits from that folder (step
 - **The index rebuilds by itself.** It is rebuilt when the service starts and you
   can rebuild it by hand with `personal-brain build` (also in a disposable
   container against a restored copy). It is derived data: losing it never loses
-  records, and it is not part of the backup.
+  records, and it is not part of the backup. With `--semantic on`, the index volume
+  also holds `embeddings.db`, the vector cache (ADR 024). It is derived too, and
+  it is health data: keep it out of the backup and out of any copy, and delete it
+  whenever you like; the next start embeds every record again.
 - **Not every git error is a reason to loosen git.** A reader that runs as another
   user may print `fatal: detected dubious ownership` after the ownership change.
   Do not fix it with a global `safe.directory = *`; allow that one path for that one

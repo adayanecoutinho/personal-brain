@@ -150,6 +150,15 @@ Retrieval is measured on every push against a fictional twin of the private eval
 uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records
 ```
 
+The same eval runs in CI a second time with hybrid search on, which needs the model files ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)):
+
+```sh
+uv sync --extra semantic
+uv run python scripts/fetch_model.py models/multilingual-e5-small   # pinned revision, sha256-checked
+uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records \
+  --semantic on --model-dir models/multilingual-e5-small --min-mrr 0.981 --min-paraphrases 2/3
+```
+
 Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 
 | Category | Passed | Counts toward pass/fail |
@@ -164,17 +173,19 @@ Current results ([eval/results.fictional.md](eval/results.fictional.md)):
 | timeline (period filter) | 3/3 | yes |
 | writes (added, then searched) | 4/4 | yes |
 | tracking (checklists, ADR 020) | 4/4 | yes |
-| paraphrases | 0/3 | no, informational |
-| paraphrases in Portuguese (ADR 024) | 0/8 | no, informational |
+| paraphrases | 0/3 (1/3 with `--semantic on`) | no, informational |
+| paraphrases in Portuguese (ADR 024) | 0/8 (8/8 with `--semantic on`) | no, informational |
 
-**34/34 gating cases, 0 scope violations, MRR 0.981.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail, in English and in Portuguese ("médico do estômago"): that is the measured limit of keyword search, and the evidence any move to semantic search has to beat ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)). The Portuguese near misses ("ressonância" when only an ultrasound order exists) must stay empty in every mode.
+**34/34 gating cases, 0 scope violations, MRR 0.981, in both modes.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail, in English and in Portuguese ("médico do estômago"): that is the measured limit of keyword search, and the evidence any move to semantic search has to beat ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)). The Portuguese near misses ("ressonância" when only an ultrasound order exists) must stay empty in every mode.
+
+**Hybrid search, off by default.** `--semantic on` (on `serve`, `build` and `eval`) adds a vector pass with a local multilingual model, `multilingual-e5-small` on CPU through ONNX Runtime, fetched when the image is built and never downloaded at run time. Keyword results come first, exactly as with `off`; vector results only fill the slots that are left, and only above a similarity floor (0.848, `--semantic-floor`), so a question with no answer still gets none. Scope and filters are applied in SQL before any vector is scored. The vectors live in a `records_vec` table of the index, and a cache, `embeddings.db`, next to it, so a rebuild embeds only new or changed records. Both are derived and are not backed up. It finds 8 of 8 Portuguese paraphrases but only 1 of 3 English ones, below the ADR's 2/3 target, and it costs about 820 to 940 MB more RAM per service (1011 MB in all with 200 long records): the flag stays off in production until that is decided ([ADR 024, Results](docs/adr/024-hybrid-search-and-answer-evaluation.md#results-phase-2)).
 
 ## Tools
 
 | Tool | Purpose | Returns |
 |---|---|---|
 | `open_items(before=None)` | List every open checklist item, oldest record first; optional `before` keeps records older than that date. `open` means not done yet, not `pending` | tracked record `id`, `title`, `date`, `position`, `text`, `kind` |
-| `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None, event_type=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period, review status or event type. Tracking checklists are left out unless `event_type` is `tracking` ([ADR 014](docs/adr/014-prefix-matching-and-filters.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). `pending` means the transcription has not been reviewed, not that a checklist item is still open | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256` |
+| `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None, event_type=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period, review status or event type. Tracking checklists are left out unless `event_type` is `tracking` ([ADR 014](docs/adr/014-prefix-matching-and-filters.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). `pending` means the transcription has not been reviewed, not that a checklist item is still open | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256`; with `--semantic on` also `match` (`keyword`, `semantic` or `both`) |
 | `read_entry(id)` | Read one full record | All fields plus `body`, `attachments` (name, type and size of each original) and, when the record has one, `origin` (where the text came from; `source` stays the file path). A record with a checklist also returns a `tracking` summary (counts of `open`, `done` and `wont_do` items) |
 
 Search results also carry `has_original`. `open_items` lists checklist items that are still open ([ADR 020](docs/adr/020-tracking-what-was-done.md)). With `serve --writable` (on `brain-public`, and on `brain-gateway` when it validates writes), seven more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). There is no edit, delete or general list tool.

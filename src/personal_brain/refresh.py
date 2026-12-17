@@ -3,19 +3,27 @@
 Each service remembers the repository HEAD it indexed. At most once every
 `interval` seconds it compares that HEAD with the current one and rebuilds the
 index when it changed. A rebuild that fails keeps the previous index (ADR 012).
+With `--semantic on` every rebuild also rebuilds the vector table, embedding only the
+records the cache doesn't have (docs/adr/024-hybrid-search-and-answer-evaluation.md).
 """
 
 from __future__ import annotations
 
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .gitrepo import GitRepo
 from .index import build_index
 from .records import RecordError
+
+if TYPE_CHECKING:
+    from .semantic import EmbedStats, SemanticConfig
+
 
 REFRESH_INTERVAL_SECONDS = 30.0
 
@@ -29,12 +37,14 @@ class IndexRefresher:
         *,
         interval: float = REFRESH_INTERVAL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        semantic: SemanticConfig | None = None,
     ) -> None:
         self.records_dir = Path(records_dir)
         self.db_path = Path(db_path)
         self.repo = repo or GitRepo(self.records_dir)
         self.interval = interval
         self.clock = clock
+        self.semantic = semantic
         self.indexed_head: str | None = None
         self._last_check = clock()
         self._lock = threading.Lock()
@@ -51,8 +61,15 @@ class IndexRefresher:
 
     def _rebuild(self, head: str | None) -> bool:
         try:
-            build_index(self.records_dir, self.db_path)  # atomic swap (ADR 003)
+            build_index(  # atomic swap (ADR 003)
+                self.records_dir, self.db_path, self.semantic, on_embed=report_embedding
+            )
         except (RecordError, OSError, sqlite3.Error, UnicodeDecodeError):
+            return False
+        except Exception as error:  # the model runtime; keep the previous index
+            if self.semantic is None:
+                raise
+            print(f"semantic_rebuild_failed: {type(error).__name__}", file=sys.stderr)
             return False
         self.indexed_head = head
         self._last_check = self.clock()
@@ -73,3 +90,12 @@ class IndexRefresher:
             return self._rebuild(head)
         finally:
             self._lock.release()
+
+
+def report_embedding(stats: EmbedStats, seconds: float) -> None:
+    """Counts and timing only (ADR 007, ADR 024 section 7)."""
+    print(
+        f"semantic: {stats.records} records, {stats.embedded} embedded, "
+        f"{stats.pruned} cache entries pruned, {seconds:.2f} s",
+        file=sys.stderr,
+    )

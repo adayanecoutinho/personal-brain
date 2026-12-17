@@ -206,3 +206,39 @@ The plan leaves 24, 25, 31/12 and 01/01 free. That gives about 12 working days, 
 - **The similarity floor is a new number to maintain.** A model change needs a new calibration, and the near-miss cases are there to catch a bad one.
 - **Ranking is less explainable.** A `semantic` result has no matched word to point at. The `match` field and the snippet are how the client explains it.
 - **If the gates aren't met,** the flag stays off and this ADR records why, with the numbers. That is a valid result: it would confirm ADR 003's bet with evidence.
+
+## Results (phase 2)
+
+Measured on 2026-12-17, on the public fictional set (30 records after the write cases, 45 cases).
+
+**Choices from phase 1.** `multilingual-e5-small`, fp32 ONNX file, through `fastembed`. Not the int8 file: it is the AVX-512 VNNI build, and the server CPU has no VNNI. `embeddinggemma-300m` is not adopted: on the server CPU it used 1793 MB of peak RSS, 5.4 s per record to index and 44 ms per query (p50), its 10/11 paraphrases against 9/11 is not "clearly more", and its licence would need its own decision. Fusion is **fill** by default: its MRR stayed at 0.981 at every floor, while RRF moved between 0.962 and 1.0. RRF stays in the code as `--semantic-fusion rrf`, as section 4 asks.
+
+**Similarity floor: 0.848.** In the phase 1 sweep (fill, step 0.002), every gate passes for floors from 0.846 to 0.850. Below 0.846 the near misses stop being empty (the highest one sits at 0.845); above 0.850 paraphrases are lost. 0.848 is the middle of that window. It is a constant in `semantic.py` (`DEFAULT_FLOOR`) and can be set with `--semantic-floor`. The window is narrow, so the private run of phase 3 must confirm it before the flag is turned on.
+
+**Retrieval eval, public set.**
+
+| | `--semantic off` | `--semantic on` (fill, floor 0.848) |
+|---|---|---|
+| Gating cases | 34/34 | 34/34 |
+| Scope violations | 0 | 0 |
+| MRR | 0.981 | 0.981 |
+| `no_answer` and empty cases | pass | pass, no result at all |
+| Paraphrases, English | 0/3 | **1/3** |
+| Paraphrases, Portuguese | 0/8 | 8/8 |
+
+With `off`, search results are byte for byte the ones before this change (a golden test checks it), and results carry no `match` field.
+
+**The English synonym target of section 5 (at least 2/3) is not met.** "skin specialist" (0.828) and "heartburn medicine" (0.809) sit below the highest near miss (0.845). Any floor low enough to find them turns at least four gating cases with an empty answer into wrong answers (30/34 at a floor of 0.82), and the floor is not lowered for them. CI gates the `on` mode on 34/34, 0 scope violations, MRR at least 0.981, and at least 2/3 of the 11 paraphrase cases in both languages (9/11 today). **Turning the flag on in production waits for the owner's decision on this gap.**
+
+**Cost, measured in a local Linux container** (the image of this repository, 4 CPUs; not the server). Two record sets: the 24 fictional examples, which are short, and 200 synthetic fictional notes of about 512 tokens each, generated for the measurement and not committed.
+
+| Resource | `off` | `on` |
+|---|---|---|
+| RSS of the service after start, 24 short records | 70 MB | 891 MB (peak 930 MB) |
+| RSS of the service after start, 200 records of about 512 tokens | 71 MB | 1011 MB (peak 1011 MB) |
+| First indexing, 200 records of about 512 tokens | under 1 s | 30.8 s (154 ms per record) |
+| Whole `search()`, p50 / p95, 200 records | 0.4 / 0.5 ms | 7.0 / 8.0 ms |
+| Query embedding alone, p50 / p95 | - | 5.9 / 7.0 ms |
+| Image size, sum of the layers (compressed) | 390 MB (128 MB) | 1.06 GB (475 MB): the model layer is 489 MB, and the Python layer grows from 96 to 275 MB (ONNX Runtime, NumPy, tokenizer), with the uv download cache no longer kept in it |
+
+The RSS is **above the 300 to 600 MB estimate** of section 6, and the image grows by about 670 MB, above the 150 to 550 MB estimate. Most of it comes from loading the fp32 model (823 MB right after the load); indexing long records adds about 120 MB more. On the 24 short records, turning the ONNX memory arena off or changing the batch size changed it by less than 30 MB; that was not measured on long records. The phase 1 spike on the server measured 943 MB of peak RSS and 9.8 ms per query (p50). Two Brain services with the flag on would use about 1.9 GB. A smaller file (O4, 664 MB of peak RSS in the spike) is a separate decision with its own calibration.

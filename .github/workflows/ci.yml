@@ -16,8 +16,26 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run pytest -q
-      - name: Retrieval evaluation (fictional set, ADR 013)
-        run: uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records
+      - name: Retrieval evaluation, keyword only (fictional set, ADR 013, ADR 024 off mode)
+        run: |
+          uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records \
+            --semantic off --min-mrr 0.981
+      - name: Embedding model cache (pinned revision, ADR 024)
+        uses: actions/cache@v4
+        with:
+          path: ~/models/multilingual-e5-small
+          key: e5-small-614241f622f53c4eeff9890bdc4f31cfecc418b3
+      - name: Fetch and check the embedding model
+        run: |
+          uv sync --extra semantic
+          uv run python scripts/fetch_model.py ~/models/multilingual-e5-small
+      - name: Retrieval evaluation, hybrid (fictional set, ADR 024 on mode)
+        # Gates: every gating case, 0 scope violations, MRR at least the keyword one, and
+        # at least 2/3 of the paraphrase cases (English and Portuguese together).
+        run: |
+          HF_HUB_OFFLINE=1 uv run personal-brain eval --cases eval/cases.fictional.yaml \
+            --records examples/records --semantic on --model-dir ~/models/multilingual-e5-small \
+            --min-mrr 0.981 --min-paraphrases 2/3
 
   container:
     # Builds the image, runs it on fictional records and checks that query terms never reach the logs.
@@ -39,6 +57,30 @@ jobs:
         run: |
           uv sync
           uv run personal-brain check-logs --url http://127.0.0.1:8000/mcp --logs-command "docker logs pb"
+      - name: Run a second container with --semantic on
+        run: |
+          docker run -d --name pb-semantic -p 127.0.0.1:8001:8000 \
+            -v "$PWD/examples/records:/data/records:ro" personal-brain:ci \
+            personal-brain serve --transport http --host 0.0.0.0 --port 8000 \
+            --records /data/records --db /data/index/index.db --semantic on
+          for i in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' pb-semantic)" = "healthy" ] && break
+            sleep 2
+          done
+          docker inspect -f '{{.State.Health.Status}}' pb-semantic | grep -q healthy
+          docker logs pb-semantic 2>&1 | grep -q "semantic: on"
+      - name: Log privacy check with --semantic on (ADR 007, ADR 024)
+        run: |
+          uv run personal-brain check-logs --url http://127.0.0.1:8001/mcp --logs-command "docker logs pb-semantic"
+      - name: The model is in the image and is never downloaded at run time
+        run: |
+          docker run --rm --network none -v "$PWD/examples/records:/data/records:ro" \
+            personal-brain:ci personal-brain build --records /data/records --db /tmp/i.db --semantic on
+          if docker run --rm --network none -e PERSONAL_BRAIN_MODEL_DIR=/nonexistent \
+            -v "$PWD/examples/records:/data/records:ro" \
+            personal-brain:ci personal-brain build --records /data/records --db /tmp/i.db --semantic on; then
+            echo "expected a start failure without the model files"; exit 1
+          fi
       - name: Container runs as non-root
         run: test "$(docker exec pb id -u)" != "0"
       - name: /data/auth exists in the image, owner 10001, mode 700

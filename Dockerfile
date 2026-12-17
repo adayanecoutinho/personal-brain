@@ -20,7 +20,18 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
-RUN uv sync --frozen --no-dev --no-editable
+# The semantic extra is always installed; search stays keyword-only until --semantic on (ADR 024).
+RUN uv sync --frozen --no-dev --no-editable --no-cache --extra semantic
+
+# The embedding model is fetched here, at a pinned revision, and checked by sha256. At run
+# time the container makes no network call for it: HF_HUB_OFFLINE makes a missing file fail
+# at start instead of triggering a download (ADR 024, section 2).
+COPY scripts/fetch_model.py ./scripts/fetch_model.py
+RUN /app/.venv/bin/python scripts/fetch_model.py /opt/models/multilingual-e5-small \
+    && chmod -R a+rX /opt/models
+ENV PERSONAL_BRAIN_MODEL_DIR=/opt/models/multilingual-e5-small \
+    HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1
 
 RUN useradd --system --uid 10001 --no-create-home brain \
     && mkdir -p /data/records /data/index /data/auth /data/uploads \

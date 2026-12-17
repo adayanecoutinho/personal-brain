@@ -230,12 +230,15 @@ With `off`, search results are byte for byte the ones before this change (a gold
 
 **The English synonym target of section 5 (at least 2/3) is not met.** "skin specialist" (0.828) and "heartburn medicine" (0.809) sit below the highest near miss (0.845). Any floor low enough to find them turns at least four gating cases with an empty answer into wrong answers (30/34 at a floor of 0.82), and the floor is not lowered for them. CI gates the `on` mode on 34/34, 0 scope violations, MRR at least 0.981, and at least 2/3 of the 11 paraphrase cases in both languages (9/11 today). **Turning the flag on in production waits for the owner's decision on this gap.**
 
-**Cost, measured in a local Linux container** (the image of this repository, 4 CPUs, 24 fictional records; not the server):
+**Cost, measured in a local Linux container** (the image of this repository, 4 CPUs; not the server). Two record sets: the 24 fictional examples, which are short, and 200 synthetic fictional notes of about 512 tokens each, generated for the measurement and not committed.
 
 | Resource | `off` | `on` |
 |---|---|---|
-| RSS of the service after start | 70 MB | 891 MB (peak 930 MB) |
-| Query embedding, p50 / p95 | - | 5.9 / 7.0 ms |
+| RSS of the service after start, 24 short records | 70 MB | 891 MB (peak 930 MB) |
+| RSS of the service after start, 200 records of about 512 tokens | 71 MB | 1011 MB (peak 1011 MB) |
+| First indexing, 200 records of about 512 tokens | under 1 s | 30.8 s (154 ms per record) |
+| Whole `search()`, p50 / p95, 200 records | 0.4 / 0.5 ms | 7.0 / 8.0 ms |
+| Query embedding alone, p50 / p95 | - | 5.9 / 7.0 ms |
 | Image size, sum of the layers (compressed) | 390 MB (128 MB) | 1.06 GB (475 MB): the model layer is 489 MB, and the Python layer grows from 96 to 275 MB (ONNX Runtime, NumPy, tokenizer), with the uv download cache no longer kept in it |
 
-The RSS is **above the 300 to 600 MB estimate** of section 6, and the image grows by about 670 MB, above the 150 to 550 MB estimate. Almost all of it comes from loading the fp32 model (823 MB right after the load); the ONNX memory arena and the batch size change it by less than 30 MB. The phase 1 spike on the server measured 943 MB of peak RSS and 9.8 ms per query (p50). Two Brain services with the flag on would use about 1.9 GB. A smaller file (O4, 664 MB of peak RSS in the spike) is a separate decision with its own calibration.
+The RSS is **above the 300 to 600 MB estimate** of section 6, and the image grows by about 670 MB, above the 150 to 550 MB estimate. Most of it comes from loading the fp32 model (823 MB right after the load); indexing long records adds about 120 MB more. On the 24 short records, turning the ONNX memory arena off or changing the batch size changed it by less than 30 MB; that was not measured on long records. The phase 1 spike on the server measured 943 MB of peak RSS and 9.8 ms per query (p50). Two Brain services with the flag on would use about 1.9 GB. A smaller file (O4, 664 MB of peak RSS in the spike) is a separate decision with its own calibration.

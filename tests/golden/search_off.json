@@ -1,0 +1,1576 @@
+[
+ {
+  "case": "enc-last-gastro",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "Return visit with Dr. Fiction, gastroenterologist (fictional). Reflux under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "First visit with Dr. Fiction, gastroenterologist at Example Clinic (fictional).\nComplaint of occasional reflux after meals…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Ficção, [gastroenterologista] (fictícia). Queixa de refluxo e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-last-gastro",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "Return visit with Dr. Fiction, gastroenterologist (fictional). Reflux under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "First visit with Dr. Fiction, gastroenterologist at Example Clinic (fictional).\nComplaint of occasional reflux after meals…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Ficção, [gastroenterologista] (fictícia). Queixa de refluxo e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-reflux-doctor",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "Return visit with Dr. Fiction, gastroenterologist (fictional). [Reflux] under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Complaint of occasional [reflux] after meals. Prescribed omeprazole 20 mg for eight weeks\n(see rx-2026…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Queixa de [refluxo] e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx-2021-03-10…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-reflux-doctor",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "Return visit with Dr. Fiction, gastroenterologist (fictional). [Reflux] under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Complaint of occasional [reflux] after meals. Prescribed omeprazole 20 mg for eight weeks\n(see rx-2026…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Queixa de [refluxo] e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx-2021-03-10…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-dermatology",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "Routine [dermatology] visit at Example Clinic with Dr. Sample (fictional).\nMild seasonal skin dryness. Recommended a…",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2021-06-15",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-06-15-derm",
+    "review_status": "confirmed",
+    "sha256": "d2658abb3f0069491d174d23c5963c59e1b8da912f7c763c42e5e1fe2e63b50f",
+    "snippet": "Consulta com o Dr. Exemplo (fictício). Dermatite leve nos braços.\nReceitado creme hidratante (ver pt-rx…",
+    "source": "health/pt-br/2021-06-15-dermatologia.md",
+    "title": "Consulta de dermatologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-dermatology",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "Routine [dermatology] visit at Example Clinic with Dr. Sample (fictional).\nMild seasonal skin dryness. Recommended a…",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2021-06-15",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-06-15-derm",
+    "review_status": "confirmed",
+    "sha256": "d2658abb3f0069491d174d23c5963c59e1b8da912f7c763c42e5e1fe2e63b50f",
+    "snippet": "Consulta com o Dr. Exemplo (fictício). Dermatite leve nos braços.\nReceitado creme hidratante (ver pt-rx…",
+    "source": "health/pt-br/2021-06-15-dermatologia.md",
+    "title": "Consulta de dermatologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "enc-year-only",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2025",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2025-ophthalmology",
+    "review_status": "confirmed",
+    "sha256": "1d5e19425f61db159d1125e41a450253d888575b302a7f4ae42f07f8b99cd772",
+    "snippet": "Routine [ophthalmology] check-up with Dr. Lens (fictional). Only the year was recorded,\nso the date…",
+    "source": "health/encounters/2025-ophthalmology.md",
+    "title": "Ophthalmology check-up (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "enc-year-only",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2025",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2025-ophthalmology",
+    "review_status": "confirmed",
+    "sha256": "1d5e19425f61db159d1125e41a450253d888575b302a7f4ae42f07f8b99cd772",
+    "snippet": "Routine [ophthalmology] check-up with Dr. Lens (fictional). Only the year was recorded,\nso the date…",
+    "source": "health/encounters/2025-ophthalmology.md",
+    "title": "Ophthalmology check-up (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "rx-vitamin-not-started",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Prescribed [vitamin] D supplementation (see rx-2026-05-08-[vitamin]-d).",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "Prescribed during enc-2026-05-08-gastro. [Vitamin] D 2,000 IU daily for three months…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "rx-vitamin-not-started",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Prescribed [vitamin] D supplementation (see rx-2026-05-08-[vitamin]-d).",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "Prescribed during enc-2026-05-08-gastro. [Vitamin] D 2,000 IU daily for three months…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "use-omeprazole-confirmed",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-01-20-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "821b80ba4da4fe467d31b6e3d728e004cc25c2d9a0eb4ca14b1a49b76757b039",
+    "snippet": "Prescribed during enc-2026-01-20-gastro. [Omeprazole] 20 mg once a day before breakfast,\nfor…",
+    "source": "health/prescriptions/2026-01-20-omeprazole.md",
+    "title": "Prescription: omeprazole 20 mg (fictional)"
+   },
+   {
+    "date": "2026-02",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-02-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "24b2ec180b0fc4ab4f85f8eb587783c76849f4aa9970430481d4372bf9a7f462",
+    "snippet": "Owner confirmed taking [omeprazole] 20 mg daily from February 2026, as prescribed.\nStopped at the return…",
+    "source": "health/medications/2026-02-use-omeprazole.md",
+    "title": "Started omeprazole (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Prescribed [omeprazole] 20 mg for eight weeks\n(see rx-2026-01-20-[omeprazole]). Return visit in…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Dr. Fiction, gastroenterologist (fictional). Reflux under control.\n[Omeprazole] discontinued. Prescribed vitamin D supplementation (see rx-2026…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2021-04",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "pt-use-2021-04-omeprazol",
+    "review_status": "confirmed",
+    "sha256": "a981bd350a5fefc7f7f8fff912fc06f2463c0134893ab0b520c626fcc7c33d89",
+    "snippet": "Confirmado pela dona: [omeprazol] 20 mg todas as manhãs a partir de abril de 2021,\ncomo…",
+    "source": "health/pt-br/2021-04-uso-omeprazol.md",
+    "title": "Comecei a tomar omeprazol (fictício)"
+   }
+  ]
+ },
+ {
+  "case": "use-omeprazole-confirmed",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-01-20-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "821b80ba4da4fe467d31b6e3d728e004cc25c2d9a0eb4ca14b1a49b76757b039",
+    "snippet": "Prescribed during enc-2026-01-20-gastro. [Omeprazole] 20 mg once a day before breakfast,\nfor…",
+    "source": "health/prescriptions/2026-01-20-omeprazole.md",
+    "title": "Prescription: omeprazole 20 mg (fictional)"
+   },
+   {
+    "date": "2026-02",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-02-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "24b2ec180b0fc4ab4f85f8eb587783c76849f4aa9970430481d4372bf9a7f462",
+    "snippet": "Owner confirmed taking [omeprazole] 20 mg daily from February 2026, as prescribed.\nStopped at the return…",
+    "source": "health/medications/2026-02-use-omeprazole.md",
+    "title": "Started omeprazole (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Prescribed [omeprazole] 20 mg for eight weeks\n(see rx-2026-01-20-[omeprazole]). Return visit in…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Dr. Fiction, gastroenterologist (fictional). Reflux under control.\n[Omeprazole] discontinued. Prescribed vitamin D supplementation (see rx-2026…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2021-04",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "pt-use-2021-04-omeprazol",
+    "review_status": "confirmed",
+    "sha256": "a981bd350a5fefc7f7f8fff912fc06f2463c0134893ab0b520c626fcc7c33d89",
+    "snippet": "Confirmado pela dona: [omeprazol] 20 mg todas as manhãs a partir de abril de 2021,\ncomo…",
+    "source": "health/pt-br/2021-04-uso-omeprazol.md",
+    "title": "Comecei a tomar omeprazol (fictício)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "pt-rx-2021-03-10-omeprazol",
+    "review_status": "confirmed",
+    "sha256": "265a2575c236d2fd83c9d4a3f4879da387b05d3a3d7c7243bb524d2b360a53cc",
+    "snippet": "…consulta pt-enc-2021-03-10-gastro. [Omeprazol] 20 mg em jejum, uma vez\nao dia…",
+    "source": "health/pt-br/2021-03-10-receita-omeprazol.md",
+    "title": "Receita: omeprazol 20 mg (fictícia)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Receitado [omeprazol] (ver pt-rx-2021-03-10-[omeprazol]).",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "use-moisturizer",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-03",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-03-moisturizer",
+    "review_status": "confirmed",
+    "sha256": "e50331ef1687f6d226042e38f70389b176e5a18738720ac69217d49108621f71",
+    "snippet": "Owner confirmed starting the [moisturizer] in March 2026. The exact day was not\nrecorded, so the…",
+    "source": "health/medications/2026-03-use-moisturizer.md",
+    "title": "Started using the moisturizer (fictional)"
+   },
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "…Recommended a fragrance-free [moisturizer].\nFollow-up in six months.",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-03-12-moisturizer",
+    "review_status": "confirmed",
+    "sha256": "3d5c7d293b9c6786d4d01be27aacb6e058b41d9059411b9dd40c39935daceb2d",
+    "snippet": "Prescribed during encounter enc-2026-03-12-derm.\nApply twice a day for eight weeks.\nA…",
+    "source": "health/prescriptions/2026-03-12-moisturizer.md",
+    "title": "Prescription: fragrance-free moisturizer (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "use-moisturizer",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-03",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-03-moisturizer",
+    "review_status": "confirmed",
+    "sha256": "e50331ef1687f6d226042e38f70389b176e5a18738720ac69217d49108621f71",
+    "snippet": "Owner confirmed starting the [moisturizer] in March 2026. The exact day was not\nrecorded, so the…",
+    "source": "health/medications/2026-03-use-moisturizer.md",
+    "title": "Started using the moisturizer (fictional)"
+   },
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "…Recommended a fragrance-free [moisturizer].\nFollow-up in six months.",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-03-12-moisturizer",
+    "review_status": "confirmed",
+    "sha256": "3d5c7d293b9c6786d4d01be27aacb6e058b41d9059411b9dd40c39935daceb2d",
+    "snippet": "Prescribed during encounter enc-2026-03-12-derm.\nApply twice a day for eight weeks.\nA…",
+    "source": "health/prescriptions/2026-03-12-moisturizer.md",
+    "title": "Prescription: fragrance-free moisturizer (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "exam-pap-dates",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-02-10",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-02-10-pap",
+    "review_status": "confirmed",
+    "sha256": "6cc296a0be32ff91b1c992062a16444ec720e12c86d9f86443c6278fb7098e85",
+    "snippet": "Preventive cervical screening at Example Lab (fictional).\nSample collected on 2026-02-10, report released on…",
+    "source": "health/exams/2026-02-10-pap-smear.md",
+    "title": "Pap smear (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "exam-pap-dates",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-02-10",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-02-10-pap",
+    "review_status": "confirmed",
+    "sha256": "6cc296a0be32ff91b1c992062a16444ec720e12c86d9f86443c6278fb7098e85",
+    "snippet": "Preventive cervical screening at Example Lab (fictional).\nSample collected on 2026-02-10, report released on…",
+    "source": "health/exams/2026-02-10-pap-smear.md",
+    "title": "Pap smear (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "exam-blood-conclusion",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-04-02",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-04-02-blood",
+    "review_status": "confirmed",
+    "sha256": "cd417c8e374d851e537777d1bd5482edd2961abd32b45df8ee8f3d2a0821bc80",
+    "snippet": "Fictional lab report from Example Lab.\nCollected on 2026-04-02, released on 2026-04-04…",
+    "source": "health/exams/2026-04-02-blood-panel.md",
+    "title": "Complete blood count (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "exam-blood-conclusion",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-04-02",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-04-02-blood",
+    "review_status": "confirmed",
+    "sha256": "cd417c8e374d851e537777d1bd5482edd2961abd32b45df8ee8f3d2a0821bc80",
+    "snippet": "Fictional lab report from Example Lab.\nCollected on 2026-04-02, released on 2026-04-04…",
+    "source": "health/exams/2026-04-02-blood-panel.md",
+    "title": "Complete blood count (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "exam-ordered-no-result",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "Exam ordered by Dr. Sample (fictional). No result attached yet.",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "Exame pedido pela Dra. Ficção (fictícia). Ainda sem resultado anexado.",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "exam-ordered-no-result",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "Exam ordered by Dr. Sample (fictional). No result attached yet.",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "Exame pedido pela Dra. Ficção (fictícia). Ainda sem resultado anexado.",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "pending-allergy",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05",
+    "domain": "health",
+    "event_type": "follow_up",
+    "has_original": false,
+    "id": "fu-2026-05-allergy",
+    "review_status": "pending",
+    "sha256": "62d096e6c5c61d0b09399d8dc12f0ed797801f4fe7de14dc2256cae4750e69ab",
+    "snippet": "…referral to an\n[allergist], date unclear. Not confirmed by the owner yet.",
+    "source": "health/follow-ups/2026-05-allergy-referral.md",
+    "title": "Possible allergy referral (fictional, pending)"
+   }
+  ]
+ },
+ {
+  "case": "pending-allergy",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05",
+    "domain": "health",
+    "event_type": "follow_up",
+    "has_original": false,
+    "id": "fu-2026-05-allergy",
+    "review_status": "pending",
+    "sha256": "62d096e6c5c61d0b09399d8dc12f0ed797801f4fe7de14dc2256cae4750e69ab",
+    "snippet": "…referral to an\n[allergist], date unclear. Not confirmed by the owner yet.",
+    "source": "health/follow-ups/2026-05-allergy-referral.md",
+    "title": "Possible allergy referral (fictional, pending)"
+   }
+  ]
+ },
+ {
+  "case": "none-mri",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "none-mri",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "none-cardiology",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "none-cardiology",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "scope-training-cannot-see-health",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "scope-training-cannot-see-health",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "scope-training-methodology",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-01",
+    "domain": "training",
+    "event_type": "methodology",
+    "has_original": false,
+    "id": "train-method-progressive-overload",
+    "review_status": "confirmed",
+    "sha256": "0ec23942b24c88ef4ea1d6ca799f7d42629f90057471fc6c1a170dc1175492e2",
+    "snippet": "Fictional methodology note. Keep the load until every set reaches the top of\nthe rep range…",
+    "source": "training/methodology/progressive-overload.md",
+    "title": "Progressive overload by double progression (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "scope-training-methodology",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-01",
+    "domain": "training",
+    "event_type": "methodology",
+    "has_original": false,
+    "id": "train-method-progressive-overload",
+    "review_status": "confirmed",
+    "sha256": "0ec23942b24c88ef4ea1d6ca799f7d42629f90057471fc6c1a170dc1175492e2",
+    "snippet": "Fictional methodology note. Keep the load until every set reaches the top of\nthe rep range…",
+    "source": "training/methodology/progressive-overload.md",
+    "title": "Progressive overload by double progression (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "scope-training-restriction",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-04",
+    "domain": "training",
+    "event_type": "restriction",
+    "has_original": false,
+    "id": "train-restriction-axial-load",
+    "review_status": "confirmed",
+    "sha256": "bae3b66692b00643e58165c9cd386a5d8c52b2046cb810f779efb81aee2d9a2b",
+    "snippet": "…It states only what\nthe coach needs to know (avoid heavy [axial] loading such as back…",
+    "source": "training/restrictions/axial-load.md",
+    "title": "Avoid heavy axial load until further notice (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "scope-training-restriction",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-04",
+    "domain": "training",
+    "event_type": "restriction",
+    "has_original": false,
+    "id": "train-restriction-axial-load",
+    "review_status": "confirmed",
+    "sha256": "bae3b66692b00643e58165c9cd386a5d8c52b2046cb810f779efb81aee2d9a2b",
+    "snippet": "…It states only what\nthe coach needs to know (avoid heavy [axial] loading such as back…",
+    "source": "training/restrictions/axial-load.md",
+    "title": "Avoid heavy axial load until further notice (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "scope-health-cannot-see-training",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "scope-health-cannot-see-training",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "para-stomach-doctor",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "para-stomach-doctor",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "para-skin-specialist",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "para-skin-specialist",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "para-heartburn",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "para-heartburn",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "variant-gastroenterologist",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Fiction, [gastroenterologist] (fictional). Reflux under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation (see rx-2026-05…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Fiction, [gastroenterologist] at Example Clinic (fictional).\nComplaint of occasional reflux after meals. Prescribed omeprazole 20 mg…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Ficção, [gastroenterologista] (fictícia). Queixa de refluxo e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "variant-gastroenterologist",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-05-08-gastro",
+    "review_status": "confirmed",
+    "sha256": "e3e88453e91b5389115845cc6fcc13cfd25dc9298111160489830f85d853e0f2",
+    "snippet": "…Fiction, [gastroenterologist] (fictional). Reflux under control.\nOmeprazole discontinued. Prescribed vitamin D supplementation (see rx-2026-05…",
+    "source": "health/encounters/2026-05-08-gastroenterology-return.md",
+    "title": "Gastroenterology return visit (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "…Fiction, [gastroenterologist] at Example Clinic (fictional).\nComplaint of occasional reflux after meals. Prescribed omeprazole 20 mg…",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2021-03-10",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-03-10-gastro",
+    "review_status": "confirmed",
+    "sha256": "fb55f2492ff8eb4d2a54dc5c1d3082a03b6b8ccc0b71d248706fd2c3311c4833",
+    "snippet": "…Ficção, [gastroenterologista] (fictícia). Queixa de refluxo e\nqueimação depois das refeições. Receitado omeprazol (ver pt-rx…",
+    "source": "health/pt-br/2021-03-10-gastroenterologia.md",
+    "title": "Consulta de gastroenterologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "variant-dermatologist",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "Routine [dermatology] visit at Example Clinic with Dr. Sample (fictional).\nMild seasonal skin dryness. Recommended a…",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2021-06-15",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-06-15-derm",
+    "review_status": "confirmed",
+    "sha256": "d2658abb3f0069491d174d23c5963c59e1b8da912f7c763c42e5e1fe2e63b50f",
+    "snippet": "Consulta com o Dr. Exemplo (fictício). Dermatite leve nos braços.\nReceitado creme hidratante (ver pt-rx…",
+    "source": "health/pt-br/2021-06-15-dermatologia.md",
+    "title": "Consulta de dermatologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "variant-dermatologist",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-03-12",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-03-12-derm",
+    "review_status": "confirmed",
+    "sha256": "c8cf96f67e07fb0d2bd04788beb99bc22c7b7f73fbb89540ff81a53af72905bb",
+    "snippet": "Routine [dermatology] visit at Example Clinic with Dr. Sample (fictional).\nMild seasonal skin dryness. Recommended a…",
+    "source": "health/encounters/2026-03-12-dermatology.md",
+    "title": "Dermatology consultation (fictional)"
+   },
+   {
+    "date": "2021-06-15",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "pt-enc-2021-06-15-derm",
+    "review_status": "confirmed",
+    "sha256": "d2658abb3f0069491d174d23c5963c59e1b8da912f7c763c42e5e1fe2e63b50f",
+    "snippet": "Consulta com o Dr. Exemplo (fictício). Dermatite leve nos braços.\nReceitado creme hidratante (ver pt-rx…",
+    "source": "health/pt-br/2021-06-15-dermatologia.md",
+    "title": "Consulta de dermatologia (fictícia)"
+   }
+  ]
+ },
+ {
+  "case": "timeline-jan-feb",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-02-10",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-02-10-pap",
+    "review_status": "confirmed",
+    "sha256": "6cc296a0be32ff91b1c992062a16444ec720e12c86d9f86443c6278fb7098e85",
+    "snippet": "",
+    "source": "health/exams/2026-02-10-pap-smear.md",
+    "title": "Pap smear (fictional)"
+   },
+   {
+    "date": "2026-02",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-02-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "24b2ec180b0fc4ab4f85f8eb587783c76849f4aa9970430481d4372bf9a7f462",
+    "snippet": "",
+    "source": "health/medications/2026-02-use-omeprazole.md",
+    "title": "Started omeprazole (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-01-20-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "821b80ba4da4fe467d31b6e3d728e004cc25c2d9a0eb4ca14b1a49b76757b039",
+    "snippet": "",
+    "source": "health/prescriptions/2026-01-20-omeprazole.md",
+    "title": "Prescription: omeprazole 20 mg (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "timeline-jan-feb",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-02-10",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-02-10-pap",
+    "review_status": "confirmed",
+    "sha256": "6cc296a0be32ff91b1c992062a16444ec720e12c86d9f86443c6278fb7098e85",
+    "snippet": "",
+    "source": "health/exams/2026-02-10-pap-smear.md",
+    "title": "Pap smear (fictional)"
+   },
+   {
+    "date": "2026-02",
+    "domain": "health",
+    "event_type": "medication_use",
+    "has_original": false,
+    "id": "use-2026-02-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "24b2ec180b0fc4ab4f85f8eb587783c76849f4aa9970430481d4372bf9a7f462",
+    "snippet": "",
+    "source": "health/medications/2026-02-use-omeprazole.md",
+    "title": "Started omeprazole (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2026-01-20-gastro",
+    "review_status": "confirmed",
+    "sha256": "208e2a7baf78b640174bb3d8aa57735affa4123bc4eaf018f77d5fe72113da4e",
+    "snippet": "",
+    "source": "health/encounters/2026-01-20-gastroenterology.md",
+    "title": "Gastroenterology consultation (fictional)"
+   },
+   {
+    "date": "2026-01-20",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-01-20-omeprazole",
+    "review_status": "confirmed",
+    "sha256": "821b80ba4da4fe467d31b6e3d728e004cc25c2d9a0eb4ca14b1a49b76757b039",
+    "snippet": "",
+    "source": "health/prescriptions/2026-01-20-omeprazole.md",
+    "title": "Prescription: omeprazole 20 mg (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "timeline-partial-date-overlaps",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2025",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2025-ophthalmology",
+    "review_status": "confirmed",
+    "sha256": "1d5e19425f61db159d1125e41a450253d888575b302a7f4ae42f07f8b99cd772",
+    "snippet": "",
+    "source": "health/encounters/2025-ophthalmology.md",
+    "title": "Ophthalmology check-up (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "timeline-partial-date-overlaps",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2025",
+    "domain": "health",
+    "event_type": "encounter",
+    "has_original": false,
+    "id": "enc-2025-ophthalmology",
+    "review_status": "confirmed",
+    "sha256": "1d5e19425f61db159d1125e41a450253d888575b302a7f4ae42f07f8b99cd772",
+    "snippet": "",
+    "source": "health/encounters/2025-ophthalmology.md",
+    "title": "Ophthalmology check-up (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "timeline-empty-period",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "timeline-empty-period",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pending-list",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2026-05",
+    "domain": "health",
+    "event_type": "follow_up",
+    "has_original": false,
+    "id": "fu-2026-05-allergy",
+    "review_status": "pending",
+    "sha256": "62d096e6c5c61d0b09399d8dc12f0ed797801f4fe7de14dc2256cae4750e69ab",
+    "snippet": "",
+    "source": "health/follow-ups/2026-05-allergy-referral.md",
+    "title": "Possible allergy referral (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "pending-list",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2026-05",
+    "domain": "health",
+    "event_type": "follow_up",
+    "has_original": false,
+    "id": "fu-2026-05-allergy",
+    "review_status": "pending",
+    "sha256": "62d096e6c5c61d0b09399d8dc12f0ed797801f4fe7de14dc2256cae4750e69ab",
+    "snippet": "",
+    "source": "health/follow-ups/2026-05-allergy-referral.md",
+    "title": "Possible allergy referral (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "write-added-stays-pending",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "write-added-stays-pending",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "write-with-original",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "write-with-original",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "write-training-rule-with-photo",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "write-training-rule-with-photo",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "write-attach-to-confirmed-record",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-04-02",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-04-02-blood",
+    "review_status": "confirmed",
+    "sha256": "cd417c8e374d851e537777d1bd5482edd2961abd32b45df8ee8f3d2a0821bc80",
+    "snippet": "Fictional lab report from Example Lab.\nCollected on 2026-04-02, released on 2026-04-04…",
+    "source": "health/exams/2026-04-02-blood-panel.md",
+    "title": "Complete blood count (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "write-attach-to-confirmed-record",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-04-02",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-04-02-blood",
+    "review_status": "confirmed",
+    "sha256": "cd417c8e374d851e537777d1bd5482edd2961abd32b45df8ee8f3d2a0821bc80",
+    "snippet": "Fictional lab report from Example Lab.\nCollected on 2026-04-02, released on 2026-04-04…",
+    "source": "health/exams/2026-04-02-blood-panel.md",
+    "title": "Complete blood count (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-open-from-example",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "…[Vitamin] [D] [2],[000] IU daily for three months.\nNo medication_use record exists: starting it…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-open-from-example",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "…[Vitamin] [D] [2],[000] IU daily for three months.\nNo medication_use record exists: starting it…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-mark-done-leaves-remaining-open",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "tracking-mark-done-leaves-remaining-open",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "tracking-pending-all-done-stays-pending",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "Exam ordered by Dr. Sample (fictional). No result attached yet.",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "Exame pedido pela Dra. Ficção (fictícia). Ainda sem resultado anexado.",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-pending-all-done-stays-pending",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-06-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "exam-2026-06-ultrasound",
+    "review_status": "pending",
+    "sha256": "4f9e9c57a4eff77a3e05cf83a7f6c29d9b481ef9f93e91fcde2f5940135609b8",
+    "snippet": "Exam ordered by Dr. Sample (fictional). No result attached yet.",
+    "source": "health/exams/2026-06-ultrasound-order.md",
+    "title": "Abdominal ultrasound ordered (fictional, pending)"
+   },
+   {
+    "date": "2021-10-20",
+    "domain": "health",
+    "event_type": "exam",
+    "has_original": false,
+    "id": "pt-exam-2021-10-20-ultrassom",
+    "review_status": "pending",
+    "sha256": "8e2120afa35c3b9777300a90bb21e74bb76f724cd0d849e5aaff8323262db584",
+    "snippet": "Exame pedido pela Dra. Ficção (fictícia). Ainda sem resultado anexado.",
+    "source": "health/pt-br/2021-10-20-pedido-ultrassom.md",
+    "title": "Pedido de ultrassom abdominal (fictício, pendente)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-confirmed-with-open-stays-confirmed",
+  "limit": 5,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "…[Vitamin] [D] [2],[000] IU daily for three months.\nNo medication_use record exists: starting it…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "tracking-confirmed-with-open-stays-confirmed",
+  "limit": 20,
+  "results": [
+   {
+    "date": "2026-05-08",
+    "domain": "health",
+    "event_type": "prescription",
+    "has_original": false,
+    "id": "rx-2026-05-08-vitamin-d",
+    "review_status": "confirmed",
+    "sha256": "70786c27404dd0d859ce90ec3618a6308edf03308e4dc263347fa01375346460",
+    "snippet": "…[Vitamin] [D] [2],[000] IU daily for three months.\nNo medication_use record exists: starting it…",
+    "source": "health/prescriptions/2026-05-08-vitamin-d.md",
+    "title": "Prescription: vitamin D 2,000 IU (fictional)"
+   }
+  ]
+ },
+ {
+  "case": "pt-para-medico-estomago",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-medico-estomago",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-especialista-pele",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-especialista-pele",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-remedio-azia",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-remedio-azia",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-remedio-refluxo",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-remedio-refluxo",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-exame-sangue",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-exame-sangue",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-medico-olhos",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-medico-olhos",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-creme-pele-seca",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-creme-pele-seca",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-para-imagem-barriga",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-para-imagem-barriga",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-none-ressonancia",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-none-ressonancia",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-none-cardiologista",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-none-cardiologista",
+  "limit": 20,
+  "results": []
+ },
+ {
+  "case": "pt-none-colonoscopia",
+  "limit": 5,
+  "results": []
+ },
+ {
+  "case": "pt-none-colonoscopia",
+  "limit": 20,
+  "results": []
+ }
+]

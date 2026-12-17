@@ -1,0 +1,160 @@
+{
+  "top_k": 5,
+  "cases": 45,
+  "gating_cases": 34,
+  "gating_passed": 34,
+  "scope_violations": 0,
+  "mrr": 0.981,
+  "categories": {
+    "encounters": {
+      "passed": 4,
+      "total": 4,
+      "gating": true
+    },
+    "exams": {
+      "passed": 3,
+      "total": 3,
+      "gating": true
+    },
+    "no_answer": {
+      "passed": 5,
+      "total": 5,
+      "gating": true
+    },
+    "paraphrase": {
+      "passed": 0,
+      "total": 3,
+      "gating": false
+    },
+    "paraphrase_pt": {
+      "passed": 0,
+      "total": 8,
+      "gating": false
+    },
+    "pending": {
+      "passed": 2,
+      "total": 2,
+      "gating": true
+    },
+    "prescription_vs_use": {
+      "passed": 3,
+      "total": 3,
+      "gating": true
+    },
+    "scope": {
+      "passed": 4,
+      "total": 4,
+      "gating": true
+    },
+    "timeline": {
+      "passed": 3,
+      "total": 3,
+      "gating": true
+    },
+    "tracking": {
+      "passed": 4,
+      "total": 4,
+      "gating": true
+    },
+    "word_variants": {
+      "passed": 2,
+      "total": 2,
+      "gating": true
+    },
+    "writes": {
+      "passed": 4,
+      "total": 4,
+      "gating": true
+    }
+  },
+  "failures": [
+    {
+      "id": "para-stomach-doctor",
+      "category": "paraphrase",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "para-skin-specialist",
+      "category": "paraphrase",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "para-heartburn",
+      "category": "paraphrase",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-medico-estomago",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-especialista-pele",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-remedio-azia",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-remedio-refluxo",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-exame-sangue",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-medico-olhos",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-creme-pele-seca",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    },
+    {
+      "id": "pt-para-imagem-barriga",
+      "category": "paraphrase_pt",
+      "gating": false,
+      "reasons": [
+        "missing_expected"
+      ]
+    }
+  ]
+}

@@ -35,13 +35,77 @@ def _report(records: Path, show_paths: bool) -> int:
     return len(fatal)
 
 
-def _build(records: Path, db: Path, show_paths: bool = False) -> int:
+def _build(records: Path, db: Path, show_paths: bool = False, semantic=None) -> int:
     if _report(records, show_paths):
         print("BUILD_FAILED: index not changed", file=sys.stderr)
         return 1
-    count = build_index(records, db)
+    if semantic is None:
+        count = build_index(records, db)
+    else:
+        from .refresh import report_embedding
+
+        try:
+            count = build_index(records, db, semantic, on_embed=report_embedding)
+        except Exception as error:  # noqa: BLE001 - the model runtime; class name only
+            print(f"BUILD_FAILED: semantic {type(error).__name__}, index not changed", file=sys.stderr)
+            return 1
     print(f"indexed {count} records", file=sys.stderr)
     return 0
+
+
+def _add_semantic_options(parser: argparse.ArgumentParser) -> None:
+    """--semantic off|on and its settings (docs/adr/024-hybrid-search-and-answer-evaluation.md)."""
+    from .semantic import DEFAULT_FLOOR, DEFAULT_FUSION, FUSION_MODES, MODEL_DIR_ENV
+
+    parser.add_argument(
+        "--semantic",
+        choices=["off", "on"],
+        default="off",
+        help="hybrid search with a local embedding model; off (default) is keyword search only",
+    )
+    parser.add_argument(
+        "--semantic-floor",
+        type=float,
+        default=DEFAULT_FLOOR,
+        help=f"minimum cosine similarity of a vector-only result (default {DEFAULT_FLOOR})",
+    )
+    parser.add_argument(
+        "--semantic-fusion",
+        choices=FUSION_MODES,
+        default=DEFAULT_FUSION,
+        help=f"how the keyword and vector lists are merged (default {DEFAULT_FUSION})",
+    )
+    parser.add_argument(
+        "--model-dir",
+        type=Path,
+        help=f"local model directory (default: ${MODEL_DIR_ENV} or the image's copy)",
+    )
+
+
+def _semantic_or_none(args: argparse.Namespace):
+    """The semantic config, None with --semantic off, or False after printing a fixed error."""
+    from .semantic import SemanticError
+
+    try:
+        return _semantic(args)
+    except (SemanticError, ValueError) as error:
+        print(f"error: semantic: {error}", file=sys.stderr)
+        return False
+
+
+def _semantic(args: argparse.Namespace):
+    """None with --semantic off. Raises SemanticError with a fixed message."""
+    if args.semantic != "on":
+        return None
+    from .semantic import load_default
+
+    config = load_default(args.model_dir, floor=args.semantic_floor, fusion=args.semantic_fusion)
+    print(
+        f"semantic: on, model {config.embedder.model_id}, fusion {config.fusion}, "
+        f"floor {config.floor}",
+        file=sys.stderr,
+    )
+    return config
 
 
 def _parse_domains(raw: str | None) -> list[str] | None:
@@ -64,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--records", type=Path, required=True)
     build.add_argument("--db", type=Path, required=True)
     build.add_argument("--show-paths", action="store_true", help="name invalid files (local use only)")
+    _add_semantic_options(build)
 
     check_records = sub.add_parser("validate", help="validate records without building")
     check_records.add_argument("--records", type=Path, required=True)
@@ -105,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="staging folder for originals, outside the repository; required with --writable --auth",
     )
+    _add_semantic_options(serve)
 
     migrate = sub.add_parser(
         "migrate-attachments", help="fill 'attachments' from the Obsidian links (one commit)"
@@ -123,6 +189,12 @@ def main(argv: list[str] | None = None) -> int:
     run_eval.add_argument("--records", type=Path, required=True)
     run_eval.add_argument("--markdown", type=Path, help="write the summary table here")
     run_eval.add_argument("--json", type=Path, help="write the full report here")
+    _add_semantic_options(run_eval)
+    run_eval.add_argument("--min-mrr", type=float, help="also fail when the MRR is lower")
+    run_eval.add_argument(
+        "--min-paraphrases",
+        help="also fail when fewer paraphrase cases pass, as a share of them, e.g. 2/3",
+    )
 
     check = sub.add_parser("check-logs", help="verify that query terms never reach the logs")
     check.add_argument("--url", required=True, help="MCP endpoint, e.g. http://127.0.0.1:8000/mcp")
@@ -138,8 +210,14 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to a legacy code page
 
+    semantic = None
+    if args.command in ("build", "eval"):
+        semantic = _semantic_or_none(args)
+        if semantic is False:
+            return 1
+
     if args.command == "build":
-        return _build(args.records, args.db, args.show_paths)
+        return _build(args.records, args.db, args.show_paths, semantic)
 
     if args.command == "validate":
         return 1 if _report(args.records, args.show_paths) else 0
@@ -179,7 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        if args.records is not None and _build(args.records, args.db) != 0:
+        semantic = _semantic_or_none(args)  # after the flag checks, before the index build
+        if semantic is False:
+            return 1
+        if args.records is not None and _build(args.records, args.db, semantic=semantic) != 0:
             # Keep serving the last good index rather than going down (ADR 012).
             if not args.db.exists():
                 return 1
@@ -190,14 +271,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
 
-        refresher, writer = _write_side(args)
+        refresher, writer = _write_side(args, semantic)
         if gateway_config is not None:
-            return _serve_gateway(args, domains, refresher, writer, *gateway_config)
+            return _serve_gateway(args, domains, refresher, writer, *gateway_config, semantic=semantic)
         if args.auth:
-            return _serve_public(args, domains, refresher, writer)
+            return _serve_public(args, domains, refresher, writer, semantic=semantic)
         from .server import create_server
 
-        server = create_server(args.db, domains, refresher=refresher, writer=writer)
+        server = create_server(args.db, domains, refresher=refresher, writer=writer, semantic=semantic)
         if args.transport == "http":
             server.run("streamable-http", host=args.host, port=args.port)
         else:
@@ -210,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         from .evaluation import (
             apply_write_cases,
             evaluate,
+            gate_failures,
             is_passing,
             load_cases,
             to_markdown,
@@ -224,9 +306,9 @@ def main(argv: list[str] | None = None) -> int:
                 # Write cases run on a temporary copy, never on the given folder (ADR 017).
                 records = apply_write_cases(args.records, cases, Path(tmp))
             db = Path(tmp) / "eval.db"
-            if _build(records, db) != 0:
+            if _build(records, db, semantic=semantic) != 0:
                 return 1
-            report = evaluate(db, cases)
+            report = evaluate(db, cases, semantic=semantic)
         summary = to_markdown(report)
         print(summary)
         # Failures list case ids and reason codes only, never queries or record content.
@@ -237,7 +319,14 @@ def main(argv: list[str] | None = None) -> int:
             args.markdown.write_text(summary, encoding="utf-8")
         if args.json:
             args.json.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        return 0 if is_passing(report) else 1
+        try:
+            gates = gate_failures(report, args.min_mrr, args.min_paraphrases)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        for gate in gates:
+            print(f"GATE {gate}")
+        return 0 if is_passing(report) and not gates else 1
 
     if args.command == "check-logs":
         from .logcheck import run_check
@@ -281,13 +370,13 @@ def _migrate(records: Path, dry_run: bool) -> int:
     return 0
 
 
-def _write_side(args: argparse.Namespace):
+def _write_side(args: argparse.Namespace, semantic=None):
     """The index refresher (both services) and, with --writable, the writer."""
     if args.records is None:
         return None, None
     from .refresh import IndexRefresher
 
-    refresher = IndexRefresher(args.records, args.db)
+    refresher = IndexRefresher(args.records, args.db, semantic=semantic)
     refresher.mark_indexed()
     if not args.writable:
         return refresher, None
@@ -344,6 +433,7 @@ def _serve_gateway(
     allowed_hosts: list[str],
     audience: str,
     pepper: str | None,
+    semantic=None,
 ) -> int:
     """Stateless internal HTTP behind mcp-gateway (ADR 021).
 
@@ -376,6 +466,7 @@ def _serve_gateway(
         uploads=uploads,
         public_url=args.public_url if uploads is not None else None,
         gateway=True,
+        semantic=semantic,
     )
     app = build_gateway_app(server, keys, allowed_hosts, audience, files_app=files_app)
     print(
@@ -399,7 +490,9 @@ def _serve_gateway(
     return 0
 
 
-def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher=None, writer=None) -> int:
+def _serve_public(
+    args: argparse.Namespace, domains: list[str] | None, refresher=None, writer=None, semantic=None
+) -> int:
     from .auth.app import build_authenticated_server, wrap_app
     from .auth.config import load_auth_config, missing_auth_settings
     from .auth.logging import configure_auth_logging
@@ -427,7 +520,7 @@ def _serve_public(args: argparse.Namespace, domains: list[str] | None, refresher
         writer.uploads = uploads
         PurgeScheduler(uploads).start()  # hourly clean-up of unclaimed originals
     server, provider = build_authenticated_server(
-        args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads
+        args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads, semantic=semantic
     )
     app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper, provider.store)
     import uvicorn

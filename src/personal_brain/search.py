@@ -4,20 +4,30 @@
 including whether they exist (docs/adr/011-domains-and-scopes.md).
 Queries are never logged (docs/adr/007-no-content-in-logs.md).
 Prefix matching, period and status filters: docs/adr/014-prefix-matching-and-filters.md.
+Hybrid search behind `--semantic on`: docs/adr/024-hybrid-search-and-answer-evaluation.md.
+With `semantic=None` (the default, `--semantic off`) the keyword path below is the whole
+search, and results carry no `match` field.
 """
 
 from __future__ import annotations
 
 import calendar
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .records import DATE_PATTERN, DOMAIN_EVENT_TYPES, REVIEW_STATUSES
 from .tracking import counts_of, older_than, parse_checklist, valid_item_date
+
+if TYPE_CHECKING:
+    from .semantic import SemanticConfig
+
+logger = logging.getLogger(__name__)
 
 MAX_LIMIT = 20
 _TOKEN = re.compile(r"\w+", re.UNICODE)
@@ -148,6 +158,7 @@ def search(
     date_to: str | None = None,
     review_status: str | None = None,
     event_type: str | None = None,
+    semantic: SemanticConfig | None = None,
 ) -> list[dict]:
     """Search records within a scope.
 
@@ -157,6 +168,8 @@ def search(
     With words: exact matches first (bm25), then prefix matches to fill the limit.
     Without words but with a filter: every matching record, newest first.
     `domains=None` means no domain restriction.
+    With `semantic`, a vector pass runs next to the words (never for a filter-only search)
+    and each result gains `match`: keyword, semantic or both.
     """
     limit = max(1, min(int(limit), MAX_LIMIT))
     scope_where, scope_params = _domain_filter(domains)
@@ -180,27 +193,111 @@ def search(
             ).fetchall()
             return [_result(row) for row in rows]
 
-        results: list[dict] = []
-        seen: set[str] = set()
-        for match in (_exact_query(tokens), _prefix_query(tokens)):
-            if match is None or len(results) >= limit:
-                continue
-            rows = conn.execute(
-                f"""
-                SELECT {_COLUMNS},
-                       snippet(records_fts, 1, '[', ']', '…', 16) AS snippet
-                FROM records_fts
-                JOIN records r ON r.rowid = records_fts.rowid
-                WHERE records_fts MATCH ?{where}
-                ORDER BY bm25(records_fts)
-                LIMIT ?
-                """,
-                (match, *params, limit),
-            ).fetchall()
-            for row in rows:
-                if row["id"] not in seen and len(results) < limit:
-                    seen.add(row["id"])
-                    results.append(_result(row))
+        if semantic is not None:
+            return _hybrid(conn, semantic, query, tokens, where, params, limit)
+        return _keyword(conn, tokens, where, params, limit)
+
+
+def _keyword(
+    conn: sqlite3.Connection, tokens: list[str], where: str, params: list[str], limit: int
+) -> list[dict]:
+    """Exact matches first (bm25), then prefix matches to fill the limit (ADR 014)."""
+    results: list[dict] = []
+    seen: set[str] = set()
+    for match in (_exact_query(tokens), _prefix_query(tokens)):
+        if match is None or len(results) >= limit:
+            continue
+        rows = conn.execute(
+            f"""
+            SELECT {_COLUMNS},
+                   snippet(records_fts, 1, '[', ']', '…', 16) AS snippet
+            FROM records_fts
+            JOIN records r ON r.rowid = records_fts.rowid
+            WHERE records_fts MATCH ?{where}
+            ORDER BY bm25(records_fts)
+            LIMIT ?
+            """,
+            (match, *params, limit),
+        ).fetchall()
+        for row in rows:
+            if row["id"] not in seen and len(results) < limit:
+                seen.add(row["id"])
+                results.append(_result(row))
+    return results
+
+
+def _hybrid(
+    conn: sqlite3.Connection,
+    semantic: SemanticConfig,
+    query: str,
+    tokens: list[str],
+    where: str,
+    params: list[str],
+    limit: int,
+) -> list[dict]:
+    """Keyword list plus a vector pass over the same scope, fused (ADR 024, sections 1 and 4).
+
+    The candidate vectors are read with the caller's `WHERE` (domains, filters, tracking
+    exclusion) before any ranking: a record outside it is never scored.
+    """
+    from .semantic import RRF_K, body_snippet, rank_by_similarity
+
+    # Fill keeps the keyword query exactly as in the off mode; RRF ranks a longer list.
+    keyword = _keyword(conn, tokens, where, params, MAX_LIMIT if semantic.fusion == "rrf" else limit)
+    try:
+        rows = conn.execute(
+            f"SELECT r.id, v.vector FROM records r JOIN records_vec v ON v.rowid = r.rowid"
+            f" WHERE 1{where}",
+            params,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = None  # an index built with --semantic off: keyword only
+    vector: list[str] = []
+    if rows:
+        try:
+            ranked = rank_by_similarity(semantic.embedder.embed_query(query), rows, semantic.floor)
+        except Exception as error:  # noqa: BLE001 - the class name only, never the query
+            logger.warning("semantic_query_failed: %s", type(error).__name__)
+            ranked = []
+        vector = [record_id for record_id, _ in ranked][:MAX_LIMIT]
+
+    in_vector = set(vector)
+    by_id = {r["id"]: r for r in keyword}
+    if semantic.fusion == "fill":
+        order = [r["id"] for r in keyword]
+        order += [i for i in vector if i not in by_id][: max(0, limit - len(order))]
+    else:
+        score: dict[str, float] = {}
+        for ranked_ids in ([r["id"] for r in keyword], vector):
+            for rank, record_id in enumerate(ranked_ids, start=1):
+                score[record_id] = score.get(record_id, 0.0) + 1 / (RRF_K + rank)
+        keyword_rank = {r["id"]: rank for rank, r in enumerate(keyword)}
+        # Ties go to the record in the keyword list, then to the keyword order.
+        order = sorted(
+            score,
+            key=lambda i: (-score[i], i not in keyword_rank, keyword_rank.get(i, 0), i),
+        )[:limit]
+
+    extra = [i for i in order if i not in by_id]
+    if extra:
+        found = conn.execute(
+            f"SELECT {_COLUMNS}, r.body FROM records r"
+            f" WHERE r.id IN ({', '.join('?' for _ in extra)})",
+            extra,
+        ).fetchall()
+        for row in found:
+            result = _result(row)
+            result["snippet"] = body_snippet(result.pop("body"))
+            by_id[row["id"]] = result
+
+    results = []
+    for record_id in order:
+        result = dict(by_id[record_id])
+        if record_id in in_vector:
+            result["match"] = "both" if any(k["id"] == record_id for k in keyword) else "semantic"
+        else:
+            result["match"] = "keyword"
+        results.append(result)
     return results
 
 

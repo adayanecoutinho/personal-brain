@@ -38,6 +38,7 @@ from .auth.scopes import (
 from .gateway import current_identity
 from .records import DOMAIN_EVENT_TYPES, DOMAINS
 from .refresh import IndexRefresher
+from .semantic import SemanticConfig
 from .uploads import LINK_TTL_SECONDS, UploadStore
 from .writes import INSUFFICIENT_SCOPE, NOT_FOUND, Writer
 
@@ -152,6 +153,7 @@ def create_server(
     uploads: UploadStore | None = None,
     public_url: str | None = None,
     gateway: bool = False,
+    semantic: SemanticConfig | None = None,
 ) -> MCPServer:
     scope = None if allowed_domains is None else sorted(set(allowed_domains))
     scope_note = f" Domains available: {', '.join(scope)}." if scope is not None else ""
@@ -171,6 +173,14 @@ def create_server(
         auth_server_provider=auth_provider,
     )
 
+    # Only with --semantic on: the off mode keeps today's description and results (ADR 024).
+    match_note = (
+        " Each result has match: 'keyword' (words of the query matched), 'semantic' "
+        "(matched by meaning only, no word in common: a looser match, say so) or 'both'."
+        if semantic is not None
+        else ""
+    )
+
     def _refresh() -> None:
         # Picks up commits from the writer, Obsidian or a restore (ADR 017, section 5).
         if refresher is not None:
@@ -185,7 +195,7 @@ def create_server(
             "event_type. Tracking checklists are left out unless event_type is "
             "'tracking'. "
             "The query may be empty when a filter is given: results are then listed "
-            f"newest first.{scope_note} {PENDING_NOTE}"
+            f"newest first.{scope_note}{match_note} {PENDING_NOTE}"
         ),
         annotations=READ_ONLY,
     )
@@ -209,6 +219,7 @@ def create_server(
                 date_to=date_to,
                 review_status=review_status,
                 event_type=event_type,
+                semantic=semantic,
             )
         except queries.FilterError as exc:
             return {"error": "invalid_filter", "detail": str(exc)}

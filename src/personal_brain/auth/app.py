@@ -62,6 +62,7 @@ def build_authenticated_server(
     refresher: IndexRefresher | None = None,
     writer: Writer | None = None,
     uploads: UploadStore | None = None,
+    semantic=None,
 ) -> tuple[MCPServer, BrainOAuthProvider]:
     provider = build_provider(config, github)
     server = create_server(
@@ -73,6 +74,7 @@ def build_authenticated_server(
         writer=writer,
         uploads=uploads if writer is not None else None,
         public_url=config.public_url,
+        semantic=semantic,
     )
     register_auth_pages(server, provider)
     if writer is not None and uploads is not None:

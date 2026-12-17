@@ -147,8 +147,9 @@ def apply_track_case(writer, case: dict, track: dict, record_id: str | None) -> 
                 item["id"] = record_id
 
 
-def run_case(db: Path, case: dict) -> CaseResult:
+def run_case(db: Path, case: dict, semantic=None) -> CaseResult:
     scope = case.get("scope")
+    options = {"semantic": semantic} if semantic is not None else {}
     results = search(
         db,
         case.get("query", ""),
@@ -157,6 +158,7 @@ def run_case(db: Path, case: dict) -> CaseResult:
         date_from=case.get("date_from"),
         date_to=case.get("date_to"),
         review_status=case.get("review_status"),
+        **options,
     )
     got_ids = [r["id"] for r in results]
     reasons: list[str] = []
@@ -235,8 +237,9 @@ def _check_open_items(db: Path, scope, spec: dict) -> list[str]:
     return reasons
 
 
-def evaluate(db: Path, cases: list[dict]) -> dict:
-    results = [run_case(db, case) for case in cases]
+def evaluate(db: Path, cases: list[dict], semantic=None) -> dict:
+    """`semantic=None` is the keyword-only mode (`--semantic off`, ADR 024)."""
+    results = [run_case(db, case, semantic) for case in cases]
     by_category: dict[str, list[CaseResult]] = defaultdict(list)
     for result in results:
         by_category[result.category].append(result)
@@ -268,6 +271,38 @@ def evaluate(db: Path, cases: list[dict]) -> dict:
 
 def is_passing(report: dict) -> bool:
     return report["scope_violations"] == 0 and report["gating_passed"] == report["gating_cases"]
+
+
+PARAPHRASE_PREFIX = "paraphrase"
+
+
+def paraphrases(report: dict) -> tuple[int, int]:
+    """Passed and total over every paraphrase category (English and Portuguese)."""
+    stats = [s for name, s in report["categories"].items() if name.startswith(PARAPHRASE_PREFIX)]
+    return sum(s["passed"] for s in stats), sum(s["total"] for s in stats)
+
+
+def gate_failures(report: dict, min_mrr: float | None, min_paraphrases: str | None) -> list[str]:
+    """Extra gates of the `--semantic on` mode (ADR 024, section 5). Empty when they pass.
+
+    `min_paraphrases` is a share such as "2/3": at least ceil(share x total) paraphrase
+    cases must pass. Messages carry numbers only.
+    """
+    failed = []
+    if min_mrr is not None and (report["mrr"] is None or report["mrr"] < min_mrr):
+        failed.append(f"mrr {report['mrr']} below {min_mrr}")
+    if min_paraphrases:
+        try:
+            top, bottom = (int(part) for part in min_paraphrases.split("/"))
+            if bottom <= 0 or not 0 <= top <= bottom:
+                raise ValueError
+        except ValueError:
+            raise ValueError("--min-paraphrases must look like 2/3") from None
+        passed, total = paraphrases(report)
+        needed = -(-top * total // bottom)  # ceil without floats
+        if passed < needed:
+            failed.append(f"paraphrases {passed}/{total} below {needed}/{total}")
+    return failed
 
 
 def to_markdown(report: dict) -> str:

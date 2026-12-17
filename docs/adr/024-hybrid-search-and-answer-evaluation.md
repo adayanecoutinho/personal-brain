@@ -17,7 +17,9 @@ Search today is keyword search: SQLite FTS5 with bm25, an exact pass and then a 
 | MRR | 0.981 (ADR 014 had 0.972 with 26 cases) |
 | Paraphrases (informational) | 0/3 |
 
-The paraphrase cases are true synonyms: "stomach doctor" for gastroenterology, "skin specialist" for dermatology, "heartburn medicine" for omeprazole. No keyword or prefix rule can match them. ADR 003 and ADR 013 said semantic search would come only when an evaluation showed keyword search failing. These three cases are that evidence, and the private set on the server shows the same gap.
+The paraphrase cases are true synonyms: "stomach doctor" for gastroenterology, "skin specialist" for dermatology, "heartburn medicine" for omeprazole. No keyword or prefix rule can match them. ADR 003 and ADR 013 said semantic search would come only when an evaluation showed keyword search failing. These three cases are that evidence on the public set. Phase 1 (section 8) measures the same gap on the private set before anything is turned on.
+
+**What changed since ADR 014.** ADR 014 found semantic search not yet justified: the misses were a few true synonyms in health records, where questions are mostly about known names (a specialty, an exam, a medication). Since then, the studies domain (ADR 023) brought a different kind of content. Lesson notes are prose, and the questions about them are conceptual ("what did that lesson say about retries?"), not exact terms. In that content, the words of the question and the words of the note often differ. The same gap that was a small share of health questions is the common case there.
 
 Four constraints shape the design:
 
@@ -44,25 +46,28 @@ There is a second gap. ADR 013 measures retrieval only: whether the right record
 
 The model runs **inside the Brain container, on CPU, with ONNX Runtime** (through `fastembed`, which uses ONNX Runtime and needs no PyTorch). The model file is downloaded **when the image is built**, at a pinned revision with a checksum. At run time the container makes no network call for the model. Hugging Face offline mode is set, so a missing file fails at start instead of triggering a download.
 
-**Candidates.** All three are multilingual and include Portuguese. Sizes and limits come from the model cards and the `fastembed` registry. RAM and latency are estimates to measure in phase 1, not measured numbers.
+**Candidates.** All three are multilingual. Parameters, sizes, limits and licences come from the Hugging Face model pages and the `fastembed` registry (checked on 2026-12-17). RAM, latency and quality are estimates to measure in phase 1, not measured numbers.
 
 | | `intfloat/multilingual-e5-small` | `paraphrase-multilingual-MiniLM-L12-v2` | `google/embeddinggemma-300m` |
 |---|---|---|---|
-| Parameters | about 118M | about 118M | about 300M |
-| Vector size | 384 | 384 | 768 (can be cut to 256 or 128) |
+| Parameters | 118M | 118M | 300M |
+| Vector size | 384 | 384 | 768 (Matryoshka: can be cut to 512, 256 or 128) |
 | Input limit | 512 tokens | **128 tokens** | 2048 tokens |
-| Model file | about 470 MB (fp32 ONNX), about 120 MB quantized | 0.22 GB (quantized ONNX) | 1.24 GB (ONNX) |
+| Portuguese | listed | listed | not named; "100+ languages" |
+| Model file | 470 MB (fp32 ONNX), 235 MB (O4), 118 MB (int8 for AVX-512 VNNI CPUs) | 0.22 GB (quantized ONNX) | 1.24 GB (ONNX) |
 | RAM in the process (estimate) | 300 to 600 MB | 250 to 500 MB | 1 to 1.5 GB |
 | One query on 1 vCPU (estimate) | 10 to 40 ms | 10 to 30 ms | 40 to 150 ms |
 | One record of 512 tokens (estimate) | 100 to 300 ms | not applicable, cut at 128 tokens | 300 to 900 ms |
+| Retrieval quality (expected, to be measured) | good for short questions against passages, its training task | weaker on question-to-passage retrieval; good on sentence-to-sentence paraphrase | likely the best of the three; newest and largest |
 | Licence | MIT | Apache 2.0 | Gemma terms of use |
-| Notes | Needs the prefixes `query: ` and `passage: `. Trained for retrieval. | From 2019. Trained on paraphrases, not on retrieval. Truncation cuts long notes. | From 2025. Best expected quality. Heaviest, and the licence has use restrictions. |
+| Notes | Needs the prefixes `query: ` and `passage: `. Not built into `fastembed`: registered with `add_custom_model`. | From 2019. Trained on paraphrases, not on retrieval. Truncation cuts long notes. | From 2025. Best expected quality. Heaviest, and the licence has use restrictions. |
 
 **Decision: start with `multilingual-e5-small`.**
 
 - It is trained for retrieval (a short question against a longer passage), which is this server's task.
 - 512 tokens cover most records without chunking.
 - It fits the RAM left on the server, even with two Brain services each loading a copy.
+- Its int8 file is a quarter of the fp32 size, but needs a CPU with AVX-512 VNNI. Phase 1 checks the server's CPU; otherwise the fp32 or O4 file is used.
 - MIT licence.
 
 **The choice is confirmed by measurement, not by this table.** Phase 1 runs all three models on the public and the private sets, with the gates of section 5, and measures RAM and latency on the server. If `embeddinggemma-300m` passes the gates with clearly more paraphrases and fits the RAM, it replaces e5-small; the swap is a model id and a rebuild (section 3). `MiniLM` is the fallback if the server can't afford e5-small.
@@ -127,7 +132,7 @@ Gates, all required to turn the flag on:
   - claims it must not make, for example that a prescribed vitamin was started;
   - whether the answer depends on a `pending` record, which must be presented as not reviewed.
 - **Level 1, automated, in CI.** A script plays the client: `search`, then `read_entry` on the top results. It checks that the returned evidence contains every required id and fact. This is deterministic and needs no model. It answers "could a correct answer be written from this evidence?" (context recall).
-- **Level 2, the real client, by hand.** About 10 fictional questions asked in the Claude app (my plan, no API), with the Brain running locally on the fictional records. The answers are saved to a file, and the same script checks them against the key: ids cited, required facts present, forbidden claims absent, pending presented as pending. It runs once before the flag and once after. This measures the client model as well as the server, so it is reported but not gating.
+- **Level 2, the real client, by hand.** About 10 fictional questions asked in Claude Desktop (my plan, no API), with the Brain as a local stdio server on the fictional records. The phone and web apps can't reach a server running on my computer, so this level uses the desktop app. The answers are saved to a file, and the same script checks them against the key: ids cited, required facts present, forbidden claims absent, pending presented as pending. It runs once before the flag and once after. This measures the client model as well as the server, so it is reported but not gating.
 - **The private answer eval** uses the same format on the server. Its questions, keys and answers never leave the server, and its report has only case ids and reason codes (ADR 009, ADR 013).
 - **No local LLM judge for now.** A model that can judge Portuguese answers would need several GB of RAM and seconds per answer on this CPU, and its verdicts would depend on its own errors. Deterministic checks against a key are weaker on style but are reproducible and explainable.
 
@@ -164,10 +169,12 @@ All figures are estimates for e5-small, to be replaced by measurements in phase 
 
 | Phase | Dates | What | Done when |
 |---|---|---|---|
-| 0 | until 19/12 | This ADR reviewed and accepted | merged |
-| 1 | 20/12 to 23/12 | Spike on the server: the three models on both sets, RAM, latency, indexing time. Portuguese fictional records and cases. Calibrate the similarity floor. | numbers in this ADR's Results section, model chosen |
-| 2 | 24/12 to 30/12 | Code behind the flag: embedding module, vector table, cache, RRF and fill, `match` field, eval modes, CI in both modes. Tests use a fake deterministic embedder, so `pytest` needs no model. | CI green in both modes, gates of section 5 on the public set |
-| 3 | 31/12 to 05/01 | Deploy with the flag off, private eval on, then flag on. Answer eval level 1 in CI, level 2 run once before and once after. | flag on in production, both evals recorded |
+| 0 | until 20/12 | This ADR reviewed and accepted | merged |
+| 1 | 21/12 to 23/12 | Spike on the server: the three models on both sets, RAM, latency, indexing time. Portuguese fictional records and cases. Calibrate the similarity floor. | numbers in this ADR's Results section, model chosen |
+| 2 | 26/12 to 30/12 | Code behind the flag: embedding module, vector table, cache, RRF and fill, `match` field, eval modes, CI in both modes. Tests use a fake deterministic embedder, so `pytest` needs no model. | CI green in both modes, gates of section 5 on the public set |
+| 3 | 02/01 to 06/01 | Deploy with the flag off, private eval on, then flag on. Answer eval level 1 in CI, level 2 run once before and once after. | flag on in production, both evals recorded |
+
+The plan leaves 24, 25, 31/12 and 01/01 free. That gives about 12 working days, and every phase depends on the one before it. A review of this ADR that takes longer than 20/12 pushes everything by the same number of days.
 
 **What may not fit before January,** in the order I would drop it:
 

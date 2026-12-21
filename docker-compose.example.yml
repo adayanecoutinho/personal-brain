@@ -101,6 +101,11 @@ services:
       # The public origin of the file routes: https://<BRAIN_FILES_HOST>.
       - --public-url
       - https://files.example.invalid
+      # Hybrid search (ADR 024), on in production since 2026-12-21. The model is inside the
+      # image and runs offline; memory goes from about 79 MB to about 848 MB. "on" is quoted
+      # so YAML keeps it a string. To turn it off, use "off" and recreate only this service.
+      - --semantic
+      - "on"
       # Never --auth: the gateway does the OAuth login.
     environment:
       # The same secret the gateway signs with for this backend (its GATEWAY_KEY_BRAIN).

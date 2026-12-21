@@ -189,6 +189,21 @@ and download link of this service at once.
   keeps serving its connector. Do not delete volumes; commits written through the
   gateway stay in the data repository.
 
+### Turning hybrid search off
+
+Since 2026-12-21 `brain-gateway` runs with `--semantic on`
+([ADR 024](adr/024-hybrid-search-and-answer-evaluation.md#in-production-2026-12-21)).
+The model makes it use about 850 MB of memory, against about 79 MB without it.
+
+- **When.** Memory runs short on the server, the service is slow to start or
+  unhealthy after a deploy, or search through the gateway returns loose matches
+  that keyword search would not.
+- **Steps.** Change the flag in the service's command to `--semantic off` and
+  recreate only `brain-gateway`. The other services are untouched. Search goes back
+  to keyword-only and results no longer carry `match`.
+- **Afterwards.** `embeddings.db` in the index volume is no longer used. It is
+  derived data: leave it, or delete it. Nothing in the records changes.
+
 ## 4. Restoring the backup
 
 **How you notice.** The data repository is missing or corrupted, a record

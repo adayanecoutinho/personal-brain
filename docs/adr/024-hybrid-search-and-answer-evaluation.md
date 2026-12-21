@@ -244,3 +244,10 @@ With `off`, search results are byte for byte the ones before this change (a gold
 | Image size, sum of the layers (compressed) | 390 MB (128 MB) | 1.06 GB (475 MB): the model layer is 489 MB, and the Python layer grows from 96 to 275 MB (ONNX Runtime, NumPy, tokenizer), with the uv download cache no longer kept in it |
 
 The RSS is **above the 300 to 600 MB estimate** of section 6, and the image grows by about 670 MB, above the 150 to 550 MB estimate. Most of it comes from loading the fp32 model (823 MB right after the load); indexing long records adds about 120 MB more. On the 24 short records, turning the ONNX memory arena off or changing the batch size changed it by less than 30 MB; that was not measured on long records. The phase 1 spike on the server measured 943 MB of peak RSS and 9.8 ms per query (p50). Two Brain services with the flag on would use about 1.9 GB. A smaller file (O4, 664 MB of peak RSS in the spike) is a separate decision with its own calibration.
+
+## In production (2026-12-21)
+
+- **Step 3 for the gateway backend.** On 2026-12-21 `brain-gateway` was started with `--semantic on`, on the image built from commit `1150224` of `main`. `multilingual-e5-small` is inside the image and runs offline. The floor is the default (0.848) and fusion is fill. `brain-public` stays keyword-only.
+- **The English gap stays.** The flag was turned on with the English synonym target of section 5 still at 1/3.
+- **Cost on the server.** The service's memory went from about 79 MB to about 850 MB. The image is 475 MB, against 128 MB before (compressed).
+- **Rollback.** Start `brain-gateway` with `--semantic off` and recreate only that service ([runbook](../runbook.md#turning-hybrid-search-off)).

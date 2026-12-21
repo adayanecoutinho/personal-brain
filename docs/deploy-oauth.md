@@ -111,7 +111,8 @@ on `127.0.0.1` or `localhost`.
 
 Every refusal listed under "Errors" below reaches the client as an MCP execution error: the
 tool result has `isError: true` and its text is the same `{"error": "<code>"}` JSON as before.
-The codes did not change, and `brain-gateway` passes the result through unchanged.
+The codes did not change. The MCP gateway in front of `brain-gateway` returns the backend's
+result as it is, so `isError` reaches its clients too.
 
 Operations note: re-creating the Coolify File Storage for /data/records on the private service can put the mount back to read-write. The check is in the [runbook](runbook.md#5-lessons-learned).
 

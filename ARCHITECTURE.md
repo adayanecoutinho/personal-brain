@@ -131,6 +131,7 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 | Threat | Mitigation |
 |---|---|
 | Unauthenticated access to health data | No public exposure before OAuth. Until then, access only through an SSH tunnel or a private network ([ADR 008](docs/adr/008-tunnel-before-oauth.md)). |
+| A web page in the owner's browser calling the MCP endpoint (DNS rebinding) | Every HTTP mode checks `Host` and `Origin` on `/mcp`, whatever the bind address: the public mode accepts only the host and origin of `--public-url`, the plain HTTP mode only loopback (or `BRAIN_MCP_ALLOWED_HOSTS`), and the gateway mode only `BRAIN_MCP_ALLOWED_HOSTS` with no origin. A wrong `Origin` gets 403, a wrong `Host` 421. |
 | Sensitive terms leaking through logs or URLs | No logging of queries or record content. MCP tool arguments travel in the request body, never in a URL ([ADR 007](docs/adr/007-no-content-in-logs.md)). |
 | Query injection into FTS5 | Every user token is quoted; operators in input are treated as text. Covered by tests. |
 | Accidental writes through the query path | The query layer opens SQLite in read-only mode. Covered by tests. |

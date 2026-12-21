@@ -134,6 +134,8 @@ docker run -d --name personal-brain -p 127.0.0.1:8000:8000 \
 
 Records are mounted read-only and the index is rebuilt at start ([ADR 010](docs/adr/010-container-deployment.md)).
 
+The container listens on `0.0.0.0`, but `/mcp` still accepts only a loopback `Host` (`127.0.0.1`, `localhost` or `[::1]`, any port, so an SSH tunnel works) and a loopback `Origin`. To reach it by another name, list the exact `host:port` values in `BRAIN_MCP_ALLOWED_HOSTS` (comma-separated); the list replaces the loopback default.
+
 ### Check that queries never reach the logs
 
 ```sh

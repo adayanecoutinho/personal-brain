@@ -57,6 +57,12 @@ Pass `--public-url` (the public origin, no trailing slash) and `--auth-db`
 (a persistent volume). The process refuses to start if any of these, or any of
 the first four variables, is missing.
 
+`/mcp` accepts only the `Host` of `--public-url` (with or without a port) and, when a
+request has an `Origin` header, only the origin of `--public-url`. Anything else gets 421
+(`Host`) or 403 (`Origin`). Server-side clients send no `Origin` and are not affected. The
+reverse proxy must pass the original `Host` through (Traefik does by default). `/health`,
+the OAuth routes and the file routes are not checked.
+
 The process itself starts without `FORWARDED_ALLOW_IPS`, so the example compose
 enforces it: it takes the value from `PROXY_SUBNET` with no default, and
 `docker compose` refuses to start when that is unset. The placeholder

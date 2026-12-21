@@ -6,7 +6,7 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 |---|---|---|
 | [001](001-python-and-official-mcp-sdk.md) | Python and the official MCP SDK | Accepted |
 | [002](002-git-repository-as-source-of-truth.md) | A Git repository on the server is the source of truth | Accepted |
-| [003](003-sqlite-fts5-index.md) | SQLite FTS5 as a rebuildable index, before embeddings | Accepted, amended by 014 |
+| [003](003-sqlite-fts5-index.md) | SQLite FTS5 as a rebuildable index, before embeddings | Accepted, amended by 014 and 024 |
 | [004](004-markdown-yaml-records.md) | Records as Markdown with YAML front matter | Accepted, amended by 011 |
 | [005](005-pending-before-confirmed.md) | Pending before confirmed | Accepted |
 | [006](006-read-only-tools-first.md) | Read-only tools first | Accepted |

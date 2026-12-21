@@ -24,21 +24,29 @@ flowchart TB
         IDX[index.py<br/>build FTS5, atomic swap]
         Q[search.py<br/>read-only queries]
         SRV[server.py<br/>MCP tools]
+        SEM[semantic.py<br/>multilingual-e5-small<br/>only with --semantic on]
     end
 
-    DB[(index.db<br/>SQLite FTS5)]
+    DB[(index.db<br/>SQLite FTS5<br/>+ records_vec with --semantic on)]
+    EMB[(embeddings.db<br/>vector cache)]
 
     MD --> REC --> IDX --> DB
     DB --> Q --> SRV
     SRV <--> CLIENT[MCP client]
+    IDX -. embed new or changed records .-> SEM
+    SEM <-.-> EMB
+    Q -. embed the query .-> SEM
 ```
+
+With `--semantic off` (the default) the dotted paths do not exist: no model is loaded and no vector table is built.
 
 | Component | Responsibility | Decision |
 |---|---|---|
 | Data repository | Source of truth. Every change is a commit: history, audit trail and revert for free. | [ADR 002](docs/adr/002-git-repository-as-source-of-truth.md) |
 | `records.py` | Parses Markdown + YAML records and rejects anything invalid before it reaches the index. | [ADR 004](docs/adr/004-markdown-yaml-records.md) |
 | `index.py` | Builds a fresh SQLite FTS5 index and swaps it in atomically. | [ADR 003](docs/adr/003-sqlite-fts5-index.md) |
-| `search.py` | Read-only queries. User input is tokenized and quoted, so it can never be FTS5 syntax. | [ADR 003](docs/adr/003-sqlite-fts5-index.md) |
+| `search.py` | Read-only queries. User input is tokenized and quoted, so it can never be FTS5 syntax. With `--semantic on`, vector results fill the slots the keyword results leave, above a similarity floor (0.848). | [ADR 003](docs/adr/003-sqlite-fts5-index.md), [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
+| `semantic.py` | Only with `--semantic on` (on `serve`, `build` and `eval`; off by default). Runs `multilingual-e5-small` on CPU from a local directory inside the image, never from the network. The vectors go into a `records_vec` table of `index.db`, swapped in with the text. `embeddings.db`, next to the index, caches them by record sha256, so a rebuild embeds only new or changed records. Both are derived: outside git and the backup, and recreated from the records. | [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
 | `server.py` | Exposes `search` and `read_entry` over MCP; with `--writable`, also `add_entry`, `confirm_entry`, `create_upload_link` and `create_download_link`. | [ADR 001](docs/adr/001-python-and-official-mcp-sdk.md), [ADR 006](docs/adr/006-read-only-tools-first.md), [ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md) |
 | `writes.py`, `gitrepo.py`, `refresh.py` | Builds and commits records, one writer at a time; keeps each index in step with HEAD. | [ADR 017](docs/adr/017-writes-from-chat.md) |
 | `uploads.py`, `attachment_routes.py`, `migrate.py` | One-time upload and download links for originals; one-time migration of Obsidian links. | [ADR 018](docs/adr/018-attachments.md) |
@@ -145,4 +153,6 @@ A fixed set of cases, each with its expected records, runs through `search` on e
 - empty answers when nothing exists;
 - scope violations, on every case.
 
-The real question set stays on the server; a fictional twin runs in CI. Paraphrase cases are measured but don't gate: they show where keyword search stops, and semantic search is only added if it raises them without breaking the rest.
+The real question set stays on the server; a fictional twin runs in CI. Paraphrase cases are measured but don't gate: they show where keyword search stops.
+
+Hybrid search ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)) is on for `brain-gateway` since 2026-12-21, because it raised the private eval without breaking the rest. Overall hits went from 50% to 79% and MRR from 0.446 to 0.704. Portuguese paraphrases went from 0 of 11 to 8 of 11. Exact-term cases kept their positions, since keyword results always come first.

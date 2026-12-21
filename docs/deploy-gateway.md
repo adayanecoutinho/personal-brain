@@ -4,7 +4,9 @@ For day-to-day operation (alerts, rollback, restore) see the [runbook](runbook.m
 
 This document lists the steps that only the owner of the data can take. The code in this repository does not create networks, write secrets or change the gateway configuration.
 
-`brain-gateway` is a third container from the same image. It runs `serve --transport http --gateway`. Its `/mcp` is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port. With attachments (section 5) the reverse proxy routes its file routes, `/upload/` and `/download/`, and nothing else. `brain-public` and `brain-private` do not change.
+`brain-gateway` is a third container from the same image. It runs `serve --transport http --gateway --semantic on`. Its `/mcp` is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port. With attachments (section 5) the reverse proxy routes its file routes, `/upload/` and `/download/`, and nothing else. `brain-public` and `brain-private` do not change.
+
+Since 2026-12-21 `brain-gateway` runs with `--semantic on`, the hybrid search of [ADR 024](adr/024-hybrid-search-and-answer-evaluation.md). The model is inside the image and runs offline, with the default floor (0.848) and fill fusion. It raises the service's memory (RSS) from about 79 MB to about 848 MB; check that the server has that much free before you deploy. To turn it off, start the service with `--semantic off` and recreate only `brain-gateway` ([runbook](runbook.md#turning-hybrid-search-off)).
 
 ## 1. Environment
 

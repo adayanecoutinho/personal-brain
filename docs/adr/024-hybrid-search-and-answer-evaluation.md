@@ -174,6 +174,8 @@ All figures are estimates for e5-small, to be replaced by measurements in phase 
 | 2 | 26/12 to 30/12 | Code behind the flag: embedding module, vector table, cache, RRF and fill, `match` field, eval modes, CI in both modes. Tests use a fake deterministic embedder, so `pytest` needs no model. | CI green in both modes, gates of section 5 on the public set |
 | 3 | 02/01 to 06/01 | Deploy with the flag off, private eval on, then flag on. Answer eval level 1 in CI, level 2 run once before and once after. | flag on in production, both evals recorded |
 
+Phase 3 came early for the gateway backend: the flag was turned on for `brain-gateway` on 21/12/2026 ([In production](#in-production-2026-12-21)).
+
 The plan leaves 24, 25, 31/12 and 01/01 free. That gives about 12 working days, and every phase depends on the one before it. A review of this ADR that takes longer than 20/12 pushes everything by the same number of days.
 
 **What may not fit before January,** in the order I would drop it:

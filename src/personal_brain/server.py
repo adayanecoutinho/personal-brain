@@ -29,6 +29,7 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
+from . import __version__
 from . import search as queries
 from .auth.scopes import (
     domains_from_scopes,
@@ -168,6 +169,7 @@ def create_server(
     # WARNING keeps request-level chatter out of the logs (docs/adr/007-no-content-in-logs.md).
     server = MCPServer(
         "personal-brain",
+        version=__version__,  # serverInfo.version, in initialize and in the 2026-07-28 _meta stamp
         log_level="WARNING",
         auth=auth_settings,
         auth_server_provider=auth_provider,

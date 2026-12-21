@@ -15,6 +15,54 @@ from .records import validate_records
 from .search import search
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+# Any port: an SSH tunnel to the private service may listen on another local port.
+LOOPBACK_HOST_PATTERNS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+LOOPBACK_ORIGIN_PATTERNS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
+
+
+def local_transport_security(environ=None):
+    """Host and Origin checks for `serve --transport http` without --auth or --gateway.
+
+    The SDK turns them on only when the bind address is loopback; here they are on for any
+    bind address. Hosts: BRAIN_MCP_ALLOWED_HOSTS when set (comma-separated, as in gateway
+    mode), otherwise loopback on any port. Origins: loopback only. Raises ValueError on a
+    host list that is set but empty.
+    """
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from .gateway import ALLOWED_HOSTS_VAR
+
+    environ = os.environ if environ is None else environ
+    raw = environ.get(ALLOWED_HOSTS_VAR)
+    if raw is None:
+        hosts = list(LOOPBACK_HOST_PATTERNS)
+    else:
+        hosts = [item.strip() for item in raw.split(",") if item.strip()]
+        if not hosts:
+            raise ValueError(f"{ALLOWED_HOSTS_VAR} is empty: every request would be refused")
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=list(LOOPBACK_ORIGIN_PATTERNS),
+    )
+
+
+def public_transport_security(public_url: str):
+    """Host and Origin checks for `serve --auth`: only the host and origin of --public-url."""
+    from urllib.parse import urlsplit
+
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    parts = urlsplit(public_url)
+    if not parts.hostname:
+        raise ValueError("--public-url has no host")
+    host = parts.netloc.lower()
+    hosts = [host] if parts.port is not None else [host, f"{host}:*"]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=[f"{parts.scheme}://{host}"],
+    )
 
 
 def _report(records: Path, show_paths: bool) -> int:
@@ -263,6 +311,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+        local_security = None
+        if args.transport == "http" and not args.auth and not args.gateway:
+            try:
+                local_security = local_transport_security()
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         semantic = _semantic_or_none(args)  # after the flag checks, before the index build
         if semantic is False:
             return 1
@@ -286,7 +341,9 @@ def main(argv: list[str] | None = None) -> int:
 
         server = create_server(args.db, domains, refresher=refresher, writer=writer, semantic=semantic)
         if args.transport == "http":
-            server.run("streamable-http", host=args.host, port=args.port)
+            server.run(
+                "streamable-http", host=args.host, port=args.port, transport_security=local_security
+            )
         else:
             server.run()
         return 0
@@ -537,6 +594,11 @@ def _serve_public(
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    try:
+        security = public_transport_security(args.public_url)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     config = load_auth_config(public_url=args.public_url, auth_db=args.auth_db)
     uploads = None
     if writer is not None:
@@ -550,7 +612,11 @@ def _serve_public(
     server, provider = build_authenticated_server(
         args.db, config, domains, refresher=refresher, writer=writer, uploads=uploads, semantic=semantic
     )
-    app = wrap_app(server.streamable_http_app(host=args.host), config.token_pepper, provider.store)
+    app = wrap_app(
+        server.streamable_http_app(host=args.host, transport_security=security),
+        config.token_pepper,
+        provider.store,
+    )
     import uvicorn
 
     configure_auth_logging()

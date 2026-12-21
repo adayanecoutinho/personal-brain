@@ -1178,3 +1178,38 @@ def test_client_secrets_never_reach_the_logs(tmp_path, db):
     finally:
         root.removeHandler(handler)
         root.setLevel(saved_level)
+
+
+def test_public_mode_checks_origin_and_host_after_the_token(tmp_path, db):
+    """`serve --auth` passes these settings (test_transport_security.py checks the wiring)."""
+    from personal_brain.cli import public_transport_security
+
+    config = _config(tmp_path)
+    server, provider = build_authenticated_server(db, config, None, github=FakeGitHubIdentity(ALLOWED_ID))
+    app = wrap_app(
+        server.streamable_http_app(
+            host="0.0.0.0", transport_security=public_transport_security(PUBLIC_URL)
+        ),
+        config.token_pepper,
+        provider.store,
+    )
+    http = TestClient(app, base_url=PUBLIC_URL)
+    tokens = _full_login(http, provider)
+    initialize = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                   "clientInfo": {"name": "fictional-client", "version": "0"}},
+    }
+
+    def status(**headers):
+        return http.post("/mcp", json=initialize, headers={
+            "Authorization": f"Bearer {tokens['access_token']}",
+            "Accept": "application/json, text/event-stream", **headers,
+        }).status_code
+
+    with http:
+        assert status() == 200  # server-side clients send no Origin
+        assert status(Origin=PUBLIC_URL) == 200
+        assert status(Origin="https://rebinding.example.invalid") == 403
+        assert status(Origin="null") == 403
+        assert status(Host="rebinding.example.invalid") == 421

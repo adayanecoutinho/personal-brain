@@ -429,9 +429,9 @@ class _GatewaySigner(httpx2.Auth):
         yield request
 
 
-@pytest.mark.parametrize("mode", ["auto", "2026-07-28"])
+@pytest.mark.parametrize("mode", ["auto", "legacy", "2026-07-28"])
 def test_sdk_client_through_the_gateway_app(db, mode):
-    """The gateway's own client path: discovery (auto) or the modern protocol, then a call."""
+    """The gateway's own client path: discovery (auto), initialize (legacy) or the modern protocol."""
     import anyio
     from mcp.client.client import Client
     from mcp.client.streamable_http import streamable_http_client
@@ -457,7 +457,9 @@ def test_sdk_client_through_the_gateway_app(db, mode):
     tools, hidden, shown = anyio.run(run)
     assert sorted(tool.name for tool in tools.tools) == ["open_items", "read_entry", "search"]
     assert "not_found" in str(hidden.content)
+    assert hidden.is_error is True  # passed through intact: the gateway sees an execution error
     assert TRAINING_ID in str(shown.content)
+    assert not shown.is_error
 
 
 def test_dns_rebinding_protection_stays_on(db):

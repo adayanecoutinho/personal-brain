@@ -109,6 +109,10 @@ mounts the data repository read-write at `/data/records`, and gets the
 its index (`/data/index`). Without `--auth`, `--writable` over HTTP only starts
 on `127.0.0.1` or `localhost`.
 
+Every refusal listed under "Errors" below reaches the client as an MCP execution error: the
+tool result has `isError: true` and its text is the same `{"error": "<code>"}` JSON as before.
+The codes did not change, and `brain-gateway` passes the result through unchanged.
+
 Operations note: re-creating the Coolify File Storage for /data/records on the private service can put the mount back to read-write. The check is in the [runbook](runbook.md#5-lessons-learned).
 
 ### One-time ownership change of the data repository

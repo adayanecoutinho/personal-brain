@@ -22,10 +22,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import pydantic_core
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
@@ -63,6 +64,29 @@ TRACK_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
 )
 LOCAL_SUBJECT = "local"
+
+
+def _failed(payload: dict, *, wrapped: bool = False) -> CallToolResult:
+    """A tool failure as an MCP execution error: `isError: true`, the same body as before.
+
+    The text is the JSON the SDK would have made from the dict (`_convert_to_content`), so
+    the error code reaches the model, the gateway and the evals unchanged. `wrapped` keeps
+    the `{"result": ...}` structured content of the tools that publish an output schema.
+    A `ToolError` is not used: the SDK would prefix the text and drop the JSON.
+    """
+    text = pydantic_core.to_json(payload, fallback=str, indent=2).decode()
+    return CallToolResult(
+        content=[TextContent(type="text", text=text)],
+        structured_content={"result": payload} if wrapped else None,
+        is_error=True,
+    )
+
+
+def _checked(result: Any, *, wrapped: bool = False) -> Any:
+    """Turn a `{"error": <code>}` dict into a failed result; pass anything else through."""
+    if isinstance(result, dict) and "error" in result:
+        return _failed(result, wrapped=wrapped)
+    return result
 
 LINK_RULE = (
     "Show the link only to the owner; never pass this link to another tool, a fetch or "
@@ -222,7 +246,7 @@ def create_server(
                 semantic=semantic,
             )
         except queries.FilterError as exc:
-            return {"error": "invalid_filter", "detail": str(exc)}
+            return _failed({"error": "invalid_filter", "detail": str(exc)}, wrapped=True)
 
     @server.tool(
         description=(
@@ -239,7 +263,7 @@ def create_server(
         entry = queries.read_entry(db_path, id, _effective_request_domains(scope, auth_enabled, gateway))
         if entry is None:
             # Same answer for "missing" and "outside your scope": existence is not leaked.
-            return {"error": "not_found"}
+            return _failed({"error": "not_found"})
         return entry
 
     @server.tool(
@@ -255,10 +279,13 @@ def create_server(
     )
     def open_items(before: str | None = None) -> list[dict] | dict:
         _refresh()
-        return queries.open_items(
-            db_path,
-            _effective_request_domains(scope, auth_enabled, gateway),
-            before=before,
+        return _checked(
+            queries.open_items(
+                db_path,
+                _effective_request_domains(scope, auth_enabled, gateway),
+                before=before,
+            ),
+            wrapped=True,
         )
 
     if writer is not None:
@@ -326,7 +353,7 @@ def _register_write_tools(
         source: str,
         attachments: list[str] | None = None,
     ) -> dict:
-        return writer.add_entry(
+        return _checked(writer.add_entry(
             domain=domain,
             event_type=event_type,
             date=date,
@@ -336,7 +363,7 @@ def _register_write_tools(
             attachments=attachments,
             write_domains=_effective_write_domains(scope, auth_enabled, gateway),
             subject=_subject(auth_enabled, gateway),
-        )
+        ))
 
     @server.tool(
         description=(
@@ -349,11 +376,11 @@ def _register_write_tools(
     )
     def confirm_entry(id: str) -> dict:
         readable = _effective_request_domains(scope, auth_enabled, gateway)
-        return writer.confirm_entry(
+        return _checked(writer.confirm_entry(
             id,
             read_domains=sorted(DOMAINS) if readable is None else readable,
             write_domains=_effective_write_domains(scope, auth_enabled, gateway),
-        )
+        ))
 
     @server.tool(
         description=(
@@ -377,14 +404,14 @@ def _register_write_tools(
         date: str | None = None,
     ) -> dict:
         readable = _effective_request_domains(scope, auth_enabled, gateway)
-        return writer.track_items(
+        return _checked(writer.track_items(
             id,
             items,
             status=status,
             date=date,
             read_domains=sorted(DOMAINS) if readable is None else readable,
             write_domains=_effective_write_domains(scope, auth_enabled, gateway),
-        )
+        ))
 
     @server.tool(
         description=(
@@ -404,7 +431,7 @@ def _register_write_tools(
         note: str | None = None,
     ) -> dict:
         readable = _effective_request_domains(scope, auth_enabled, gateway)
-        return writer.set_item_status(
+        return _checked(writer.set_item_status(
             id,
             items,
             status,
@@ -412,7 +439,7 @@ def _register_write_tools(
             note=note,
             read_domains=sorted(DOMAINS) if readable is None else readable,
             write_domains=_effective_write_domains(scope, auth_enabled, gateway),
-        )
+        ))
 
     if uploads is not None:
 
@@ -428,13 +455,13 @@ def _register_write_tools(
         )
         def attach_to_entry(id: str, attachments: list[str]) -> dict:
             readable = _effective_request_domains(scope, auth_enabled, gateway)
-            return writer.attach_to_entry(
+            return _checked(writer.attach_to_entry(
                 id,
                 attachments,
                 read_domains=sorted(DOMAINS) if readable is None else readable,
                 write_domains=_effective_write_domains(scope, auth_enabled, gateway),
                 subject=_subject(auth_enabled, gateway),
-            )
+            ))
 
     if uploads is None or not public_url:
         return
@@ -452,14 +479,14 @@ def _register_write_tools(
     )
     def create_upload_link(domain: str) -> dict:
         if domain not in _effective_write_domains(scope, auth_enabled, gateway):
-            return {"error": INSUFFICIENT_SCOPE}
+            return _failed({"error": INSUFFICIENT_SCOPE})
         subject = _subject(auth_enabled, gateway)
         if not subject:
             # An assertion without `sub` binds no one: never stage an upload for "" (ADR 022).
-            return {"error": INSUFFICIENT_SCOPE}
+            return _failed({"error": INSUFFICIENT_SCOPE})
         created = uploads.create_upload(domain, subject)
         if isinstance(created, str):
-            return {"error": created}
+            return _failed({"error": created})
         token, upload_id = created
         return {
             "url": f"{base}/upload/{token}",
@@ -480,6 +507,6 @@ def _register_write_tools(
         domains = _effective_request_domains(scope, auth_enabled, gateway)
         entry = queries.read_entry(db_path, id, domains)
         if entry is None or name not in {item["name"] for item in entry["attachments"]}:
-            return {"error": NOT_FOUND}
+            return _failed({"error": NOT_FOUND})
         token = uploads.create_download(entry["id"], entry["domain"], name)
         return {"url": f"{base}/download/{token}", "expires_in_seconds": LINK_TTL_SECONDS}

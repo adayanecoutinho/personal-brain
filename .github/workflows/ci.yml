@@ -16,6 +16,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run pytest -q
+      - name: Overview numbers match their sources (ADR 025)
+        run: uv run python scripts/check_overview_numbers.py
       - name: Retrieval evaluation, keyword only (fictional set, ADR 013, ADR 024 off mode)
         run: |
           uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records \

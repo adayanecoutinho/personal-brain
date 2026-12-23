@@ -19,3 +19,9 @@ build/
 
 # Embedding model files, fetched by scripts/fetch_model.py (ADR 024)
 models/
+
+# Documentation site (ADR 025): dependencies, build output and generated pages
+node_modules/
+.astro/
+site/src/content/docs/
+site/public/assets/

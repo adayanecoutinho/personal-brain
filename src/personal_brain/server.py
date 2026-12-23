@@ -1,12 +1,13 @@
 """MCP server exposing tools over the index.
 
-Two read tools by default (docs/adr/006-read-only-tools-first.md). With a writer
+Three read tools by default: `search` and `read_entry`
+(docs/adr/006-read-only-tools-first.md), and `open_items`
+(docs/adr/020-tracking-what-was-done.md). With a writer
 (`serve --writable`), more: `add_entry` and `confirm_entry`
 (docs/adr/017-writes-from-chat.md), `create_upload_link` and `create_download_link`
 (docs/adr/018-attachments.md), and `attach_to_entry`
 (docs/adr/019-attach-to-existing-record.md), and `track_items` and `set_item_status`
-(docs/adr/020-tracking-what-was-done.md). `open_items` is a read tool. There is no
-edit, delete or general list tool. Tool
+(docs/adr/020-tracking-what-was-done.md). There is no edit, delete or general list tool. Tool
 descriptions tell the client how to treat pending records, because the model
 reading the result is the one that must not present them as facts.
 

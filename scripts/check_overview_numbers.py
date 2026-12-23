@@ -1,10 +1,10 @@
 """Fail when the numbers in the Overview differ from their source (ADR 025).
 
-- The fictional ones: the line under the diagram and three rows of the results table, against
-  eval/results.fictional.md. That file reports two modes, keyword and hybrid, and the
-  Overview makes one claim, so both modes must match it.
-- The private totals: three rows of the results table, against the "Private evaluation"
-  section of docs/quality.md. Their source is private, so this only keeps the two pages equal.
+- The fictional ones, in the Overview (line under the diagram, results table) and in the
+  first table of docs/quality.md, against eval/results.fictional.md. That file reports two
+  modes, keyword and hybrid, and the pages make one claim, so both modes must match it.
+- The private totals and the restore time, in the Overview against docs/quality.md. Their
+  source is not in the repository, so this only keeps the two pages equal.
 
     python scripts/check_overview_numbers.py
 """
@@ -30,6 +30,12 @@ RESULTS_LINE = re.compile(
     r"^Cases: \d+ · gating passed: (\d+/\d+) · scope violations: (\d+) · MRR: (\d+\.\d+)\s*$",
     re.MULTILINE,
 )
+# Rows of the Quality page that repeat the fictional numbers and the restore time.
+QUALITY_FICTIONAL_ROW = "Retrieval, keyword and hybrid"
+QUALITY_FICTIONAL = re.compile(r"^(\d+/\d+) required cases, (\d+) scope violations, MRR (\d+\.\d+) in both modes$")
+RESTORE_ROW = "Backup restore, all files matched by SHA-256"
+QUALITY_RESTORE_ROW = "Recoverability"
+RESTORE = re.compile(r"^(\d+ s for [\d.]+ MB)\b")
 PRIVATE_SECTION = re.compile(r"^## Private evaluation\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 # Row labels in the results table of the Overview.
@@ -67,13 +73,20 @@ def problems(overview: str, quality: str, results: str) -> list[str]:
     if len(measured) != MODES:
         found.append(f"{RESULTS}: expected {MODES} summary lines, found {len(measured)}")
     line = one(OVERVIEW_LINE.findall(overview), f"{OVERVIEW}, line with the three numbers")
+    quality_row = one(rows(quality, QUALITY_FICTIONAL_ROW), f"{QUALITY}, row '{QUALITY_FICTIONAL_ROW}'")
+    quality_claim = (
+        one(QUALITY_FICTIONAL.findall(quality_row[0]), f"{QUALITY}, numbers in '{QUALITY_FICTIONAL_ROW}'")
+        if quality_row
+        else None
+    )
     for position, label in enumerate(FICTIONAL_ROWS):
         row = one(rows(overview, label), f"{OVERVIEW}, row '{label}'")
-        claims = [("line", line[position])] if line else []
-        claims += [("table", row[0])] if row else []
+        claims = [(f"{OVERVIEW} (line)", line[position])] if line else []
+        claims += [(f"{OVERVIEW} (table)", row[0])] if row else []
+        claims += [(QUALITY, quality_claim[position])] if quality_claim else []
         for where, claim in claims:
             found += [
-                f"{label}: {OVERVIEW} ({where}) says {claim}, {RESULTS} says {values[position]} (summary {mode})"
+                f"{label}: {where} says {claim}, {RESULTS} says {values[position]} (summary {mode})"
                 for mode, values in enumerate(measured, start=1)
                 if claim != values[position]
             ]
@@ -84,6 +97,12 @@ def problems(overview: str, quality: str, results: str) -> list[str]:
         source = one(rows(section, quality_label), f"{QUALITY}, private row '{quality_label}'")
         if claim and source and claim[0] != " → ".join(source):
             found.append(f"{quality_label} (private): {OVERVIEW} says {claim[0]}, {QUALITY} says {' → '.join(source)}")
+
+    restore = one(rows(overview, RESTORE_ROW), f"{OVERVIEW}, row '{RESTORE_ROW}'")
+    scenario = one(rows(quality, QUALITY_RESTORE_ROW), f"{QUALITY}, row '{QUALITY_RESTORE_ROW}'")
+    measure = one(RESTORE.findall(scenario[-1]), f"{QUALITY}, restore time") if scenario else None
+    if restore and measure and restore[0] != measure:
+        found.append(f"Restore: {OVERVIEW} says {restore[0]}, {QUALITY} says {measure}")
     return found
 
 

@@ -22,7 +22,7 @@ Three constraints shape the choice:
 - **ADRs stay on GitHub.** The site summarises the main ones and links to them.
 - **Technical diagrams are Mermaid,** in the Markdown files, rendered in the browser on the site and by GitHub in the repository. The Overview diagram is an SVG file, with a vertical version for phones.
 - **GitHub Pages hosts it.** A workflow builds the site on every pull request and publishes it only from `main`. Only the publishing job can write to Pages.
-- **A few numbers are repeated** in the Overview. CI compares the fictional ones with `eval/results.fictional.md` and the private totals with the Quality page, and fails when they differ.
+- **A few numbers are repeated** in the Overview. CI compares the fictional ones with `eval/results.fictional.md`, and every one of them with the Quality page, and fails when they differ.
 
 ## Alternatives considered
 

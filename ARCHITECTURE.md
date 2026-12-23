@@ -7,7 +7,7 @@ This document explains how Personal Brain is built and why. Each decision links 
 - **Trust over reach.** In health, an invented answer is worse than no answer: a misread dose presented as fact can hurt someone. Every answer must cite the exact record and file it came from, and say when that record is an unreviewed transcription.
 - **Single user, self-hosted.** One person, one server. No multi-tenancy, no SaaS.
 - **Works with the computer off, from any assistant.** From the phone: "what did the dermatologist prescribe in March, and did I ever do the blood test she asked for?" No laptop in the loop.
-- **No third-party storage.** Health data is never put on someone else's platform just to store it.
+- **No third-party app holds the records.** They live on the owner's server. The only stored copy that leaves it is an encrypted backup.
 - **Small operational surface.** It runs next to other services on a small VPS, under an existing backup and monitoring setup. No extra database server.
 - **Public code, private data.** The repository is a portfolio piece; the data is not ([ADR 009](docs/adr/009-public-code-private-data.md)).
 

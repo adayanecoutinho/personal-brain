@@ -24,10 +24,13 @@ OVERVIEW = """# Title
 | Overall hits, before and after hybrid search | 10% → 20% | private set |
 | MRR, before and after hybrid search | 0.100 → 0.200 | private set |
 | Portuguese paraphrases, before and after | 1/5 → 2/5 | private set |
+| Backup restore, all files matched by SHA-256 | 7 s for 1.5 MB | one drill |
 """
 QUALITY = """# Quality
 
+| Retrieval, keyword and hybrid | 9/9 required cases, 0 scope violations, MRR 0.900 in both modes | results |
 | Portuguese paraphrases | 7/7 | 7/7 |
+| Recoverability | Restore | Rebuilt | 7 s for 1.5 MB, one drill |
 
 ## Private evaluation
 
@@ -84,6 +87,7 @@ def test_a_measured_number_that_differs_in_either_mode_fails(tmp_path, capsys, o
         ("10% → 20%", "10% → 21%", "Overall hits (private)"),
         ("0.100 → 0.200", "0.101 → 0.200", "MRR (private)"),
         ("1/5 → 2/5", "1/5 → 3/5", "Portuguese paraphrases (private)"),
+        ("7 s for", "8 s for", "Restore"),
     ],
 )
 def test_a_number_that_differs_in_the_overview_fails(tmp_path, capsys, old, new, where):
@@ -92,10 +96,21 @@ def test_a_number_that_differs_in_the_overview_fails(tmp_path, capsys, old, new,
     assert where in err
 
 
-def test_a_private_total_that_differs_in_quality_fails(tmp_path, capsys):
-    code, err = run(tmp_path, capsys, quality=changed(QUALITY, "| 10% | 20% |", "| 10% | 21% |"))
+@pytest.mark.parametrize(
+    ("old", "new", "where"),
+    [
+        ("9/9 required", "8/9 required", "Required retrieval cases: docs/quality.md"),
+        ("0 scope", "1 scope", "Results outside the caller's scope: docs/quality.md"),
+        ("MRR 0.900", "MRR 0.899", "Mean reciprocal rank (MRR): docs/quality.md"),
+        ("| 10% | 20% |", "| 10% | 21% |", "Overall hits (private)"),
+        ("7 s for", "8 s for", "Restore"),
+        ("MRR 0.900 in both modes", "same as above", "numbers in"),
+    ],
+)
+def test_a_number_that_differs_in_quality_fails(tmp_path, capsys, old, new, where):
+    code, err = run(tmp_path, capsys, quality=changed(QUALITY, old, new))
     assert code == 1
-    assert "Overall hits (private)" in err
+    assert where in err
 
 
 @pytest.mark.parametrize(

@@ -73,6 +73,14 @@ Three services run from one image. They differ in how a caller proves who it is 
 <div class="diagram not-content" tabindex="0" role="region" aria-label="Services diagram">
 
 ```mermaid
+---
+config:
+  theme: base
+  themeVariables:
+    primaryTextColor: "#0f172a"
+    lineColor: "#64748b"
+    edgeLabelBackground: "#ffffff"
+---
 flowchart TB
   accTitle: Services
   accDescr: mcp-gateway calls brain-gateway, the main path. MCP clients can also call brain-public with OAuth, and the owner's computer reaches brain-private through an SSH tunnel. All three query their own search index and read one Git data repository. Only brain-gateway and brain-public commit to it and stage uploads. brain-public keeps auth.db. The repository is copied to an off-site backup.
@@ -140,8 +148,8 @@ flowchart TB
   accTitle: Components
   accDescr: records.py parses and validates the records, index.py builds index.db, search.py queries it and server.py exposes the tools to the MCP client. With writes on, writes.py and gitrepo.py commit records and originals. With hybrid search on, semantic.py embeds records and queries and keeps a vector cache in embeddings.db.
     subgraph data[Private data repository on the server]
-        MD[records in &lt;domain&gt;/&lt;type&gt;/*.md<br/>YAML front matter + Markdown body]
-        ATT[originals in &lt;domain&gt;/attachments/<br/>PDFs and photos]
+        MD["records in {domain}/{type}/*.md<br/>YAML front matter + Markdown body"]
+        ATT["originals in {domain}/attachments/<br/>PDFs and photos"]
     end
 
     subgraph app[personal-brain]

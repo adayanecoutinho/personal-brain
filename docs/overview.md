@@ -8,7 +8,7 @@ Medical history was spread across paper prescriptions, PDFs and notes. An assist
 
 <picture>
   <source media="(max-width: 640px)" srcset="assets/overview-vertical.svg">
-  <img src="assets/overview.svg" width="720" height="230" alt="I ask from my phone: what did the dermatologist prescribe in March? The AI assistant searches Personal Brain, which checks access, looks up my records (Markdown files in Git, plus a search index, on my own server) and labels what is unreviewed. Records with source and status, or nothing, go back to the assistant, which returns a sourced answer.">
+  <img src="assets/overview.svg" width="720" alt="I ask from my phone: what did the dermatologist prescribe in March? The AI assistant searches Personal Brain, which checks access, looks up my records (Markdown files in Git, plus a search index, on my own server) and labels what is unreviewed. Records with source and status, or nothing, go back to the assistant, which returns a sourced answer.">
 </picture>
 
 **34/34** required cases · **0** out-of-scope results · **MRR 0.981** (fictional evaluation set, [see Quality](quality.md))

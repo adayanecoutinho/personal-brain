@@ -1,5 +1,6 @@
-// Mermaid options for every diagram on the site. The Markdown sources carry no theme, so
-// GitHub renders the same diagrams with its own light and dark themes.
+// Mermaid options for every diagram on the site. GitHub does not read this file: there, a
+// diagram without its own config block follows the light or dark theme of GitHub. The diagrams
+// with a light background box carry a config block, so their lines stay visible in dark.
 const fontFamily = '"Segoe UI", Arial, sans-serif';
 
 export const mermaidTheme = {

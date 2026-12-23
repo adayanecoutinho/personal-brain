@@ -15,7 +15,7 @@ This document explains how Personal Brain is built and why. Each decision links 
 
 Thick arrows are the main path: one connector in the assistant, through [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), a separate project that puts one login in front of several MCP servers.
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Context diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Context diagram">
 
 ```mermaid
 ---
@@ -70,7 +70,7 @@ flowchart TB
 
 Three services run from one image. They differ in how a caller proves who it is and in whether they can write.
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Services diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Services diagram">
 
 ```mermaid
 ---
@@ -91,12 +91,12 @@ flowchart TB
   github["<b>GitHub</b><br/>login only"]:::ext
 
   subgraph sys["Personal Brain: three services, one image"]
-    priv["<b>brain-private</b><br/>Python, read-only, no auth"]:::core
+    priv["<b>brain-private</b><br/>Python,<br/>read-only, no auth"]:::core
     pub["<b>brain-public</b><br/>Python, OAuth 2.1, writes"]:::sec
     gwb["<b>brain-gateway</b><br/>Python, signed identity, writes,<br/>hybrid search"]:::sec
     auth[("<b>auth.db</b><br/>SQLite, clients and<br/>token digests")]:::store
     up[("<b>Uploads</b><br/>staged originals and uploads.db,<br/>one per writable service")]:::store
-    idx[("<b>Search index</b><br/>SQLite FTS5, one per service<br/>vectors and embeddings.db<br/>only on brain-gateway")]:::store
+    idx[("<b>Search index</b><br/>SQLite FTS5, one per service<br/>vectors and embeddings.db<br/>only on<br/>brain-gateway")]:::store
     repo[("<b>Data repository</b><br/>Git: Markdown, YAML, originals")]:::store
   end
 
@@ -141,7 +141,7 @@ The write tools are `add_entry`, `confirm_entry`, `track_items` and `set_item_st
 
 ## Components
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Components diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Components diagram">
 
 ```mermaid
 flowchart TB
@@ -157,11 +157,11 @@ flowchart TB
         IDX[index.py<br/>build FTS5, atomic swap]
         Q[search.py<br/>read-only queries]
         SRV[server.py<br/>MCP tools]
-        W[writes.py, gitrepo.py<br/>only with --writable]
-        SEM[semantic.py<br/>multilingual-e5-small<br/>only with --semantic on]
+        W[writes.py, gitrepo.py<br/>only with<br/>--writable]
+        SEM[semantic.py<br/>multilingual-<br/>e5-small<br/>only with<br/>--semantic on]
     end
 
-    DB[(index.db<br/>SQLite FTS5<br/>+ records_vec with --semantic on)]
+    DB[(index.db<br/>SQLite FTS5<br/>+ records_vec with<br/>--semantic on)]
     EMB[(embeddings.db<br/>vector cache)]
 
     MD --> REC --> IDX --> DB
@@ -226,7 +226,7 @@ Two rules carry most of the domain safety:
 
 A date keeps the precision it was recorded with: `2026-03` never becomes a day.
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Data model diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Data model diagram">
 
 ```mermaid
 erDiagram
@@ -282,7 +282,7 @@ Records, originals and checklists live in the Git repository. Index rows and vec
 
 The main path, through the gateway. `brain-public` answers the same way, with its own OAuth token in place of the assertion.
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Query sequence diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Query sequence diagram">
 
 ```mermaid
 sequenceDiagram
@@ -331,7 +331,7 @@ From the phone, step by step:
 5. The assistant proposes a checklist of what the prescription asks for. I approve it, and `track_items` saves it. Weeks later I say "I did the blood test", and only that item changes.
 6. Months later, "what is still open?" returns the open items, each with the id of the record it came from.
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Capture sequence diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Capture sequence diagram">
 
 ```mermaid
 sequenceDiagram
@@ -378,7 +378,7 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 
 ## Deployment
 
-<div class="diagram not-content" tabindex="0" role="region" aria-label="Deployment diagram">
+<div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Deployment diagram">
 
 ```mermaid
 ---

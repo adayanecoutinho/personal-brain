@@ -18,6 +18,8 @@ export default defineConfig({
         { icon: 'github', label: 'GitHub', href: 'https://github.com/adayanecoutinho/personal-brain' },
       ],
       customCss: ['./src/styles/theme.css'],
+      // Long code lines wrap, so no code block becomes a scroll area without a name.
+      expressiveCode: { defaultProps: { wrap: true } },
       plugins: [linksValidator()],
       // The whole site. The pages are generated from the list in scripts/sync-content.mjs.
       sidebar: [{ label: 'Overview', slug: 'index' }, 'demo', 'architecture', 'decisions', 'quality'],

@@ -144,6 +144,8 @@
   }
   .sl-markdown-content td code {
     padding-inline: 0.125rem;
+  }
+  .sl-markdown-content td :is(a, code) {
     overflow-wrap: anywhere;
   }
 }

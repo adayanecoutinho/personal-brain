@@ -93,7 +93,7 @@ flowchart TB
 |---|---|---|
 | `brain-private` | The owner's computer, through an SSH tunnel | The three read tools: `search`, `read_entry`, `open_items` |
 | `brain-public` | MCP clients on the internet, with this service's own OAuth token ([ADR 015](docs/adr/015-oauth-with-github-login.md)) | Read, write and file tools |
-| `brain-gateway` | Only mcp-gateway, on an internal network, with a signed assertion per call ([ADR 021](docs/adr/021-gateway-backend-mode.md)). Its file links are public and carry their own one-time token ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)) | Read, write and file tools |
+| `brain-gateway` | Only mcp-gateway, on an internal network, with a signed assertion per call ([ADR 021](docs/adr/021-gateway-backend-mode.md)). Its file links are public and carry their own token, valid for 10 minutes ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)) | Read, write and file tools |
 
 The write tools are `add_entry`, `confirm_entry`, `track_items` and `set_item_status`. The file tools are `create_upload_link`, `create_download_link` and `attach_to_entry`. Every service rebuilds its own index at start.
 
@@ -142,7 +142,7 @@ With `--semantic off` (the default) the dotted paths do not exist: no model is l
 | `auth/`, `gateway.py` | The two ways to identify a caller: the embedded OAuth server, or the assertion signed by mcp-gateway. Both end in the domains the caller may read and write. | [ADR 015](docs/adr/015-oauth-with-github-login.md), [ADR 021](docs/adr/021-gateway-backend-mode.md) |
 | `writes.py`, `gitrepo.py`, `refresh.py` | Builds and commits records, one writer at a time; keeps each index in step with HEAD. | [ADR 017](docs/adr/017-writes-from-chat.md) |
 | `tracking.py`, `byteedit.py` | Checklists of what was done, next to the record they follow; edits that keep every other byte of a file. | [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md) |
-| `uploads.py`, `attachment_routes.py`, `migrate.py` | One-time upload and download links for originals; one-time migration of Obsidian links. | [ADR 018](docs/adr/018-attachments.md) |
+| `uploads.py`, `attachment_routes.py`, `migrate.py` | Upload links (one file, 10 minutes) and download links (10 minutes) for originals; one-time migration of Obsidian links. | [ADR 018](docs/adr/018-attachments.md) |
 
 ### Hybrid search
 

@@ -6,97 +6,39 @@
 
 > **Status:** in personal use since November 2026, from the phone and the desktop. This repository holds the code and **fictional data only**. Real records live in a private Git repository on my own server and never touch GitHub ([ADR 009](docs/adr/009-public-code-private-data.md)).
 
-## The problem
-
-My medical history was spread across paper prescriptions, PDFs and notes. When I asked an AI assistant about it, I got one of two bad outcomes: it knew nothing, or it answered confidently from text I couldn't trace. In health, an invented answer is worse than no answer. A misread dose presented as fact can hurt someone.
-
-I wanted to ask from my phone, "what did the dermatologist prescribe in March, and did I ever do the blood test she asked for?", and get an answer that:
-- cites the exact record and file it came from;
-- says when that record is an unreviewed transcription;
-- works with the computer off, from any assistant I use;
-- never puts my health data on someone else's platform just to store it.
-
-## What I built
-
-A small Python service that speaks the [Model Context Protocol](https://modelcontextprotocol.io). Claude (desktop and mobile) and other MCP clients connect to it and can search, read and, with my approval in the conversation, add records.
-
-- **Every answer is traceable.** Each result carries the record `id`, the `source` file, a `sha256` of its content and its `review_status`. The tool descriptions tell the client to cite them.
-- **Pending is not a fact.** Anything an AI extracts, such as the text of a photographed prescription, is saved as `pending` until I confirm it against the original. The original photo or PDF is stored next to the record ([ADR 005](docs/adr/005-pending-before-confirmed.md), [ADR 018](docs/adr/018-attachments.md)).
-- **Prescribed is not done.** A prescription records what the doctor asked for. A separate checklist records what I actually did, without editing the transcription ([ADR 020](docs/adr/020-tracking-what-was-done.md)).
-- **No invented dates.** A record dated `2026-03` keeps month precision. Nothing fills in a day.
-- **Least privilege per client.** Records are grouped by domain (`health`, `training`, `studies`). A client scoped to `training` never sees health records, not even whether they exist ([ADR 011](docs/adr/011-domains-and-scopes.md)).
-- **Private by default.** No record content, query term or token ever reaches the logs, and CI proves it on every push ([ADR 007](docs/adr/007-no-content-in-logs.md)).
-
-### A typical flow, from the phone
-
-1. I photograph a prescription and send it in the chat.
-2. The assistant extracts the fields and calls `add_entry`. The record is saved as `pending`, in one Git commit.
-3. The assistant opens a one-time upload link, and the original photo is attached to the record.
-4. I compare the transcription with the photo and say "confirmed". `confirm_entry` flips the status.
-5. The assistant proposes a checklist of what the prescription asks for. I approve it, and `track_items` saves it. Weeks later I say "I did the blood test", and only that item changes.
-6. Months later, "what is still open?" returns the open items, each with the record it came from.
-
-## Key decisions
-
-The full reasoning is in 20 ADRs in [docs/adr](docs/adr/). The ones that shaped the system:
-
-| Decision | Why | ADR |
-|---|---|---|
-| A Git repository of Markdown + YAML files is the source of truth; the search index is disposable | Every change is a commit I can read and revert. The index can be deleted and rebuilt at any time | [002](docs/adr/002-git-repository-as-source-of-truth.md) |
-| Keyword search (SQLite FTS5) before embeddings | A measured baseline first. The eval keeps the paraphrase cases that keyword search fails, as the bar any semantic search must beat | [003](docs/adr/003-sqlite-fts5-index.md), [013](docs/adr/013-evaluation.md) |
-| Read-only tools first, writes only after the read path was proven | Writes to health data are the riskiest feature, so they came last, each as one commit | [006](docs/adr/006-read-only-tools-first.md), [017](docs/adr/017-writes-from-chat.md) |
-| SSH tunnel before OAuth; nothing public until real authentication existed | Health data never sat on the internet behind a weak gate | [008](docs/adr/008-tunnel-before-oauth.md), [015](docs/adr/015-oauth-with-github-login.md) |
-| Two services from one image: a private read-only one and a public one with OAuth and writes | The private service physically cannot write. Only the public service, and the gateway backend when it runs with `--writable`, has a write path to review | [015](docs/adr/015-oauth-with-github-login.md), [017](docs/adr/017-writes-from-chat.md), [021](docs/adr/021-gateway-backend-mode.md) |
-| Invalid records degrade gracefully | One broken file returns an error code and never hides the rest of the history | [012](docs/adr/012-invalid-records-degrade-gracefully.md) |
-| Byte-preserving edits, with the server checking its own diff before each commit | A tool that appends or ticks a checkbox can never reformat or rewrite what I wrote | [019](docs/adr/019-attach-to-existing-record.md), [020](docs/adr/020-tracking-what-was-done.md) |
-
-## Results
-
-- **Retrieval, measured on every push:** 34/34 gating cases, 0 scope violations and an MRR of 0.981 on the fictional evaluation set. The same eval runs on the server against a private set built from my real questions ([Evaluation](#evaluation)).
-- **Known limit:** true synonyms ("stomach doctor" for gastroenterology) still fail, 0/3. They stay in the eval as the evidence any move to semantic search has to beat.
-- **Restore tested with the real data:** the encrypted off-site backup was restored into an isolated environment, and every file matched by `sha256`. It took 64 seconds for 55.8 MB, from download to a rebuilt index.
-- **Operations:** a public availability check every 5 minutes, with an email alert. A failure test proved the alert arrives. Rollback, login and restore procedures are in the [runbook](docs/runbook.md).
-- **Privacy checks in CI:** a canary test sends random terms through the tools and fails if any of them shows up in the logs. A secret scan runs on every push.
-
-## What I would do differently
-
-- **Write the evaluation set on day one.** The eval caught a real regression during the checklist feature (a checklist outranked the record it tracks), but it came after the first tools. With it from the start, every search change would have had a number from the first commit.
-- **Design the write path with byte-level checks from the start.** Byte-preserving edits arrived in ADR 019. Earlier writes only created files, so it was safe, but retrofitting the rule cost a review cycle.
-- **Plan human verification outside the AI.** If the assistant is the only window into the data, I can't catch it when it's wrong. A read-only file view for the owner came late; it should be part of the first design.
-
-## Architecture
+A small Python service that speaks the [Model Context Protocol](https://modelcontextprotocol.io). Claude and other MCP clients can search and read my records and, with my approval in the conversation, add new ones. Search results and full records carry their source and review status, and what an AI transcribes stays `pending` until I confirm it.
 
 ```mermaid
 flowchart LR
-    subgraph clients[MCP clients]
-        CD[Claude Desktop]
-        CM[Claude mobile]
-        OT[Other MCP clients]
-    end
+  ask["<b>I ask from my phone</b><br/>What did the dermatologist<br/>prescribe in March?"]:::ext
+  ai["<b>AI assistant</b><br/>Claude or another<br/>MCP client"]:::ext
+  brain["<b>Personal Brain</b><br/>checks access, finds the record,<br/>labels what is unreviewed"]:::core
+  rec[("<b>My records</b><br/>Markdown files in Git,<br/>plus a search index,<br/>on my own server")]:::store
 
-    subgraph server[My server]
-        PRIV[brain-private<br/>read-only, no auth]
-        PUB[brain-public<br/>OAuth, writes]
-        IDX[(SQLite FTS5 index<br/>rebuilt at start)]
-        REPO[(Private Git repository<br/>Markdown + YAML + originals)]
-        BK[Encrypted off-site<br/>backup, restic]
-        UP[Uptime check<br/>every 5 min]
-    end
+  ask == "question" ==> ai
+  ai == "search" ==> brain
+  brain == "looks up" ==> rec
+  brain -- "records with source and status, or nothing" --> ai
+  ai -- "sourced answer" --> ask
 
-    GH[GitHub login]
-
-    CD -- "SSH tunnel" --> PRIV
-    CM -- "HTTPS + OAuth" --> PUB
-    OT -- "HTTPS + OAuth" --> PUB
-    PUB -. "identity" .-> GH
-    PRIV -- "read-only mount" --> REPO
-    PUB -- "one commit per write" --> REPO
-    REPO -- "build" --> IDX
-    REPO -- "scheduled" --> BK
-    UP -- "health + 401 check" --> PUB
+  classDef ext fill:#e2e8f0,stroke:#475569,stroke-width:1.5px,color:#0f172a
+  classDef core fill:#ecfdf5,stroke:#047857,stroke-width:1.5px,color:#064e3b
+  classDef store fill:#eef2ff,stroke:#4338ca,stroke-width:1.5px,color:#1e1b4b
 ```
 
-The Git repository is the source of truth. The index is derived, and both services rebuild their own at start. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+## Documentation
+
+The site is [adayanecoutinho.github.io/personal-brain](https://adayanecoutinho.github.io/personal-brain/). It is built from these files:
+
+| Page | What it answers |
+|---|---|
+| [Overview](docs/overview.md) | What it is, the problem it solves and whether it works |
+| [Demo](docs/demo.md) | What using it looks like, and what happens when there is no answer |
+| [Architecture](ARCHITECTURE.md) | How the parts fit, the path of each call and where the data lives |
+| [Key decisions](docs/decisions.md) | Why it is built this way, what was rejected and what it cost |
+| [Quality](docs/quality.md) | How it is measured, what it costs and what is not measured |
+
+Every architectural decision is recorded as an ADR in [docs/adr](docs/adr/README.md).
 
 ## Quick start
 
@@ -144,45 +86,35 @@ uv run personal-brain check-logs --url http://127.0.0.1:8000/mcp --logs-command 
 
 It sends random canary terms through `search` and `read_entry`, then fails if any of them appears in the logs. CI runs it against the built image on every push ([ADR 007](docs/adr/007-no-content-in-logs.md)).
 
-## Evaluation
+### Run the evaluation
 
-Retrieval is measured on every push against a fictional twin of the private evaluation set ([ADR 013](docs/adr/013-evaluation.md)). The same command runs on the server against real records; that set and its results stay private.
+The retrieval evaluation and the answer evaluation run in CI on the fictional records. What they check and the results are in [Quality](docs/quality.md).
 
 ```sh
 uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records
+uv run personal-brain answer-eval --answers eval/answers.fictional.yaml --records examples/records
 ```
 
-The same eval runs in CI a second time with hybrid search on, which needs the model files ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)):
+The same evaluation with hybrid search on needs the model files ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)):
 
 ```sh
 uv sync --extra semantic
 uv run python scripts/fetch_model.py models/multilingual-e5-small   # pinned revision, sha256-checked
 uv run personal-brain eval --cases eval/cases.fictional.yaml --records examples/records \
   --semantic on --model-dir models/multilingual-e5-small --min-mrr 0.981 --min-paraphrases 2/3
+uv run personal-brain answer-eval --answers eval/answers.fictional.yaml --records examples/records \
+  --semantic on --model-dir models/multilingual-e5-small
 ```
 
-Current results ([eval/results.fictional.md](eval/results.fictional.md)):
+### Work on the documentation site
 
-| Category | Passed | Counts toward pass/fail |
-|---|---|---|
-| encounters | 4/4 | yes |
-| prescription vs use | 3/3 | yes |
-| exams | 3/3 | yes |
-| pending data | 2/2 | yes |
-| no answer (three of them in Portuguese) | 5/5 | yes |
-| scope (least privilege) | 4/4 | yes |
-| word variants (prefix) | 2/2 | yes |
-| timeline (period filter) | 3/3 | yes |
-| writes (added, then searched) | 4/4 | yes |
-| tracking (checklists, ADR 020) | 4/4 | yes |
-| paraphrases | 0/3 (1/3 with `--semantic on`) | no, informational |
-| paraphrases in Portuguese (ADR 024) | 0/8 (8/8 with `--semantic on`) | no, informational |
+Requires Node 22.23.4 or later. The pages in `site/src/content/docs` are generated, so edit the files in the table above.
 
-**34/34 gating cases, 0 scope violations, MRR 0.981, in both modes.** The write cases add fictional records (two with a fictional original) through the real writer, on a temporary copy, and check that search keeps them `pending` and reports the original. The tracking cases create a fictional checklist, list what is still open, and check that `review_status` does not change when items are marked done. Paraphrases that are true synonyms ("stomach doctor" for gastroenterology) still fail, in English and in Portuguese ("médico do estômago"): that is the measured limit of keyword search, and the evidence any move to semantic search has to beat ([ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md)). The Portuguese near misses ("ressonância" when only an ultrasound order exists) must stay empty in every mode.
-
-**Answer eval, level 1.** `personal-brain answer-eval --answers eval/answers.fictional.yaml --records examples/records` plays the client: it searches, reads every result with `read_entry`, and checks the evidence against a fixed answer key: the ids the answer must cite, the facts it must contain (a date, a dose) and whether a record it depends on comes back as `pending`. No model is involved, so it runs in CI in both modes: 10/10 gating questions with `--semantic off`, 13/13 with `--semantic on`. Claims an answer must not make are kept in the key for level 2, the manual check of real answers.
-
-**Hybrid search, off by default, on in production since 2026-12-21.** `--semantic on` (on `serve`, `build` and `eval`) adds a vector pass with a local multilingual model, `multilingual-e5-small` on CPU through ONNX Runtime, fetched when the image is built and never downloaded at run time. Keyword results come first, exactly as with `off`; vector results only fill the slots that are left, and only above a similarity floor (0.848, `--semantic-floor`), so a question with no answer still gets none. Scope and filters are applied in SQL before any vector is scored. The vectors live in a `records_vec` table of the index, and a cache, `embeddings.db`, next to it, so a rebuild embeds only new or changed records. Both are derived and are not backed up. It finds 8 of 8 Portuguese paraphrases but only 1 of 3 English ones, below the ADR's 2/3 target, and it costs about 820 to 940 MB more RAM per service (1011 MB in all with 200 long records) ([ADR 024, Results](docs/adr/024-hybrid-search-and-answer-evaluation.md#results-phase-2)). Since 2026-12-21 `brain-gateway` runs with `--semantic on`, on the image built from commit `1150224`, with the default floor and fill fusion; the model is inside the image and used offline. Its memory went from about 79 MB to about 850 MB, and the image from 128 MB to 475 MB (compressed). `brain-public` stays keyword-only. To roll back, start `brain-gateway` with `--semantic off` and recreate only that service ([runbook](docs/runbook.md#turning-hybrid-search-off)).
+```sh
+cd site
+npm ci
+npm run dev
+```
 
 ## Tools
 
@@ -215,15 +147,12 @@ Behind the MCP gateway (`serve --gateway`, [ADR 021](docs/adr/021-gateway-backen
 | 3 | OAuth (GitHub login, single user) and mobile clients | done |
 | 4 | Capture from chat: pending records, confirmation, originals through one-time links, checklists of what was done | done |
 | 5 | Operations: uptime alert, restore test with real data, runbook | done |
-| Next | A read-only web view for the owner; the training domain with real data; hybrid search on `brain-public` (on for `brain-gateway` since 2026-12-21) | planned |
+| 6 | One connector through the MCP gateway, originals included; hybrid search on `brain-gateway` (since 2026-12-21) | done |
+| Next | A read-only web view for the owner; the training domain with real data; hybrid search on `brain-public` | planned |
 
 ## Operations
 
 Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The public-access setup is in [docs/deploy-oauth.md](docs/deploy-oauth.md); the gateway backend setup is in [docs/deploy-gateway.md](docs/deploy-gateway.md).
-
-## Decisions
-
-All architectural decisions are recorded as ADRs in [docs/adr](docs/adr/).
 
 ## Credits
 

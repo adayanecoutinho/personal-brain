@@ -15,7 +15,7 @@ and write gating work from the assertion as they work from an OAuth token.
 
 With `--uploads` (ADR 022), a path dispatcher sits in front of the identity check. Only
 paths under `/upload/` and `/download/` go to a separate app that holds the file routes
-and nothing else; their one-time token is the credential (ADR 018). Every other path,
+and nothing else; the token in the URL is the credential (ADR 018). Every other path,
 `/mcp` included, goes through the identity check.
 """
 

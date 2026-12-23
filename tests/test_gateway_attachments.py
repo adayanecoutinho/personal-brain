@@ -1,7 +1,7 @@
 """Attachments through the gateway (ADR 022): the three tools and the file routes.
 
 The MCP side is signed with the gateway assertion; the file routes take only their
-one-time token. Keys, subjects, hosts and records are fictional.
+short-lived token. Keys, subjects, hosts and records are fictional.
 """
 
 from __future__ import annotations

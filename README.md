@@ -129,7 +129,7 @@ Behind the MCP gateway (`serve --gateway`, [ADR 021](docs/adr/021-gateway-backen
 | 1 | Record format, index, read tools, tests, CI; data repository and off-site backup, restore proven before any real data | done |
 | 2 | Read access from Claude Desktop through an SSH tunnel; evaluation with a fixed question set | done |
 | 3 | OAuth (GitHub login, single user) and mobile clients | done |
-| 4 | Capture from chat: pending records, confirmation, originals through one-time links, checklists of what was done | done |
+| 4 | Capture from chat: pending records, confirmation, originals sent through one-time links and opened through links that expire, checklists of what was done | done |
 | 5 | Operations: uptime alert, restore test with real data, runbook | done |
 | 6 | One connector through the MCP gateway, originals included; hybrid search on `brain-gateway` (since 2026-12-21) | done |
 | Next | A read-only web view for the owner; the training domain with real data; hybrid search on `brain-public` | planned |

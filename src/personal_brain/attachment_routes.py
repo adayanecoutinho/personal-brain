@@ -1,6 +1,6 @@
 """Upload page and download route for originals (docs/adr/018-attachments.md).
 
-Both routes live outside bearer auth: the one-time token in the URL is the
+Both routes live outside bearer auth: the short-lived token in the URL is the
 credential. They are rate-limited by prefix (auth/middleware.py). The upload page
 uses the headers and CSP of the consent page. The request size limit applies to
 the upload route only, while reading. The multipart body is parsed as it streams

@@ -46,7 +46,7 @@ Rules for the file:
 
 **Errors:** `upload_not_received`, `upload_in_progress`, `upload_expired`, `upload_wrong_domain`, `unsupported_type` and `too_large`.
 
-### 3. Download through a one-time link
+### 3. Download through a short-lived link
 
 - **`read_entry`** returns, for each original, the name, the type and the size.
 - **`create_download_link(id, name)`** returns a URL valid for 10 minutes. I tap it and the file opens on the phone.

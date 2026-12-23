@@ -100,3 +100,16 @@ The numbers come from [ADR 024](adr/024-hybrid-search-and-answer-evaluation.md#r
 - Monthly infrastructure cost.
 - Test coverage percentage.
 - Resistance to prompt injection against real clients. The defences exist; no attack success rate was measured.
+
+<!-- Provisional: waiting for the owner's confirmation. Keep this section last, so it can be removed on its own. -->
+## Private evaluation
+
+The same evaluation runs on the server against a private set of real questions. Only these totals are published. They are the honest numbers for daily use, and they cannot be reproduced from the repository, because the questions and records are private.
+
+| Metric | Keyword | Hybrid |
+|---|---|---|
+| Overall hits | 50% | 79% |
+| Mean reciprocal rank (MRR) | 0.446 | 0.704 |
+| Portuguese paraphrases | 0/11 | 8/11 |
+
+Exact-term cases kept their positions, since keyword results always come first. This gain is why hybrid search was turned on for `brain-gateway`.

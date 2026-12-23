@@ -18,24 +18,45 @@ Thick arrows are the main path: one connector in the assistant, through [mcp-gat
 <div class="diagram not-content" tabindex="0" role="region" aria-label="Context diagram">
 
 ```mermaid
-flowchart LR
+---
+config:
+  theme: base
+  fontFamily: "Segoe UI, Arial, sans-serif"
+  themeVariables:
+    fontFamily: "Segoe UI, Arial, sans-serif"
+    fontSize: "15px"
+    primaryColor: "#f1f5f9"
+    primaryBorderColor: "#334155"
+    primaryTextColor: "#0f172a"
+    lineColor: "#64748b"
+    clusterBkg: "#f8fafc"
+    clusterBorder: "#94a3b8"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    minNodeWidth: 100
+    curve: basis
+    nodeSpacing: 20
+    rankSpacing: 40
+    padding: 10
+---
+flowchart TB
   accTitle: Context
   accDescr: The owner asks through an MCP client. Calls reach Personal Brain through mcp-gateway, the main path, or directly. GitHub only confirms identity, for mcp-gateway and for direct OAuth. The owner sends and opens originals through links that expire. A scheduled copy of the records goes to an off-site backup.
   owner(["<b>Owner</b><br/>the only user"]):::ext
   client["<b>MCP client</b><br/>Claude, phone and desktop"]:::ext
   gateway["<b>mcp-gateway</b><br/>one connector,<br/>several backends"]:::ext
-  brain["<b>Personal Brain</b><br/>search, read and add<br/>sourced records"]:::core
+  brain["<b>Personal Brain</b><br/>search, read<br/>and add<br/>sourced records"]:::core
   github["<b>GitHub</b><br/>login only"]:::ext
   backup[("<b>Off-site backup</b><br/>encrypted, restic")]:::store
 
   owner == "asks, confirms" ==> client
-  client == "MCP, HTTPS + OAuth" ==> gateway
-  gateway == "MCP, HTTP + signed assertion" ==> brain
+  client == "MCP,<br/>HTTPS + OAuth" ==> gateway
+  gateway == "MCP, HTTP +<br/>signed assertion" ==> brain
   gateway -. "checks identity" .-> github
-  client -- "MCP, direct: HTTPS + OAuth or SSH tunnel" --> brain
-  owner -- "originals, HTTPS links that expire" --> brain
-  brain -. "checks identity, direct OAuth only" .-> github
-  brain -- "scheduled copy of the records" --> backup
+  client -- "MCP, direct:<br/>HTTPS + OAuth<br/>or SSH tunnel" --> brain
+  owner -- "originals,<br/>HTTPS links<br/>that expire" --> brain
+  brain -. "checks identity,<br/>direct OAuth only" .-> github
+  brain -- "scheduled copy<br/>of the records" --> backup
 
   classDef ext fill:#e2e8f0,stroke:#475569,stroke-width:1.5px,color:#0f172a
   classDef core fill:#ecfdf5,stroke:#047857,stroke-width:1.5px,color:#064e3b
@@ -352,7 +373,28 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 <div class="diagram not-content" tabindex="0" role="region" aria-label="Deployment diagram">
 
 ```mermaid
-flowchart LR
+---
+config:
+  theme: base
+  fontFamily: "Segoe UI, Arial, sans-serif"
+  themeVariables:
+    fontFamily: "Segoe UI, Arial, sans-serif"
+    fontSize: "14px"
+    primaryColor: "#f1f5f9"
+    primaryBorderColor: "#334155"
+    primaryTextColor: "#0f172a"
+    lineColor: "#64748b"
+    clusterBkg: "#f8fafc"
+    clusterBorder: "#94a3b8"
+    edgeLabelBackground: "#ffffff"
+  flowchart:
+    minNodeWidth: 100
+    curve: basis
+    nodeSpacing: 8
+    rankSpacing: 40
+    padding: 10
+---
+flowchart TB
   accTitle: Deployment
   accDescr: One server. A reverse proxy is the public entry to mcp-gateway, to brain-public and to the file routes of brain-gateway. mcp-gateway reaches brain-gateway on an internal network, and the owner's computer reaches brain-private through an SSH tunnel. The services share the records volume, read-only for brain-private, which is copied to an off-site backup. An uptime check calls the public URLs every five minutes.
   net["<b>Internet</b><br/>MCP clients, browser"]:::ext
@@ -365,18 +407,18 @@ flowchart LR
     pub["<b>brain-public</b><br/>own index, uploads and auth volumes"]:::core
     priv["<b>brain-private</b><br/>own index volume"]:::core
     records[("<b>Records volume</b><br/>source of truth")]:::store
-    check["<b>Uptime check</b><br/>host timer, every 5 minutes"]:::ext
+    check["<b>Uptime check</b><br/>host timer,<br/>every 5 minutes"]:::ext
   end
 
   backup[("<b>Off-site backup</b><br/>encrypted, restic")]:::store
 
   net == "HTTPS" ==> proxy
   proxy == "/mcp, OAuth" ==> gateway
-  gateway == "internal network, signed assertion" ==> gwb
-  proxy -- "/upload/ and /download/ only" --> gwb
-  proxy -- "/mcp, OAuth, file links" --> pub
+  gateway == "internal network,<br/>signed assertion" ==> gwb
+  proxy -- "/upload/ and<br/>/download/<br/>only" --> gwb
+  proxy -- "/mcp, OAuth,<br/>file links" --> pub
   pc -- "SSH tunnel" --> priv
-  check -- "public URLs: health, and 401 without a token" --> proxy
+  check -- "public URLs: health,<br/>and 401 without<br/>a token" --> proxy
   gwb == "read-write" ==> records
   pub -- "read-write" --> records
   priv -- "read-only" --> records

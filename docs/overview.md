@@ -57,3 +57,8 @@ In personal use since November 2026, from the phone and the desktop, by one user
 - [Key decisions](decisions.md): what was chosen, what was rejected and what it cost.
 - [Quality](quality.md): what is measured, what it costs and what is not measured.
 - [Code](../README.md): installation, tools and tests.
+
+<!-- Provisional: waiting for the owner's confirmation. Keep this section last, so it can be removed on its own. -->
+## My role
+
+I defined the problem, the safety rules and the acceptance criteria, made and recorded the architecture decisions, and own the system in production. AI coding agents wrote code under my direction and review.

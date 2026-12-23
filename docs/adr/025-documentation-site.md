@@ -20,9 +20,9 @@ Three constraints shape the choice:
 - **The pages are an explicit list** in `site/scripts/sync-content.mjs`: Overview, Demo, Architecture, Key decisions and Quality. The script copies those files into a gitignored folder before each build, because Starlight reads only its own content folder and needs a title in each page. A file that is not on the list is not published.
 - **Links are relative in the source files,** so they work on GitHub. The script points a link to a listed page at the site and any other link at GitHub. A link to a missing file fails the build.
 - **ADRs stay on GitHub.** The site summarises the main ones and links to them.
-- **Diagrams are Mermaid,** in the Markdown files, rendered in the browser on the site and by GitHub in the repository.
+- **Technical diagrams are Mermaid,** in the Markdown files, rendered in the browser on the site and by GitHub in the repository. The Overview diagram is an SVG file, with a vertical version for phones.
 - **GitHub Pages hosts it.** A workflow builds the site on every pull request and publishes it only from `main`. Only the publishing job can write to Pages.
-- **Three numbers are repeated** in the Overview. CI compares them with `eval/results.fictional.md` and fails when they differ.
+- **A few numbers are repeated** in the Overview. CI compares the fictional ones with `eval/results.fictional.md` and the private totals with the Quality page, and fails when they differ.
 
 ## Alternatives considered
 

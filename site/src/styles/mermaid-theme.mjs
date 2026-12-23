@@ -29,6 +29,8 @@ export const mermaidTheme = {
     loopTextColor: '#0f172a',
     sequenceNumberColor: '#ffffff',
   },
-  flowchart: { curve: 'basis', nodeSpacing: 40, rankSpacing: 60, padding: 14 },
-  sequence: { mirrorActors: false },
+  // Natural width: a wide diagram scrolls inside its frame instead of shrinking (theme.css).
+  flowchart: { useMaxWidth: false, curve: 'basis', nodeSpacing: 40, rankSpacing: 60, padding: 14 },
+  sequence: { useMaxWidth: false, mirrorActors: false },
+  er: { useMaxWidth: false },
 };

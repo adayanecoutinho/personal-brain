@@ -4,9 +4,10 @@ This document explains how Personal Brain is built and why. Each decision links 
 
 ## Goals and constraints
 
-- **Trust over reach.** For health records, a sourced "I don't know" beats a fluent guess. Every answer must be verifiable.
+- **Trust over reach.** In health, an invented answer is worse than no answer: a misread dose presented as fact can hurt someone. Every answer must cite the exact record and file it came from, and say when that record is an unreviewed transcription.
 - **Single user, self-hosted.** One person, one server. No multi-tenancy, no SaaS.
-- **Works with the computer off.** The phone must be able to query the memory; no laptop in the loop.
+- **Works with the computer off, from any assistant.** From the phone: "what did the dermatologist prescribe in March, and did I ever do the blood test she asked for?" No laptop in the loop.
+- **No third-party storage.** Health data is never put on someone else's platform just to store it.
 - **Small operational surface.** It runs next to other services on a small VPS, under an existing backup and monitoring setup. No extra database server.
 - **Public code, private data.** The repository is a portfolio piece; the data is not ([ADR 009](docs/adr/009-public-code-private-data.md)).
 
@@ -14,8 +15,12 @@ This document explains how Personal Brain is built and why. Each decision links 
 
 Thick arrows are the main path: one connector in the assistant, through [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), a separate project that puts one login in front of several MCP servers.
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Context diagram">
+
 ```mermaid
 flowchart LR
+  accTitle: Context
+  accDescr: The owner asks through an MCP client. Calls reach Personal Brain through mcp-gateway, the main path, or directly. GitHub only confirms identity, for mcp-gateway and for direct OAuth. The owner sends and opens originals through links that expire. A scheduled copy of the records goes to an off-site backup.
   owner(["<b>Owner</b><br/>the only user"]):::ext
   client["<b>MCP client</b><br/>Claude, phone and desktop"]:::ext
   gateway["<b>mcp-gateway</b><br/>one connector,<br/>several backends"]:::ext
@@ -38,12 +43,18 @@ flowchart LR
   classDef store fill:#eef2ff,stroke:#4338ca,stroke-width:1.5px,color:#1e1b4b
 ```
 
+</div>
+
 ## Services
 
 Three services run from one image. They differ in how a caller proves who it is and in whether they can write.
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Services diagram">
+
 ```mermaid
 flowchart TB
+  accTitle: Services
+  accDescr: mcp-gateway calls brain-gateway, the main path. MCP clients can also call brain-public with OAuth, and the owner's computer reaches brain-private through an SSH tunnel. All three query their own search index and read one Git data repository. Only brain-gateway and brain-public commit to it and stage uploads. brain-public keeps auth.db. The repository is copied to an off-site backup.
   desktop["<b>Owner's computer</b><br/>Claude Desktop, CLI"]:::ext
   client["<b>MCP client</b><br/>phone, desktop, web"]:::ext
   browser["<b>Owner's browser</b><br/>opens the file links"]:::ext
@@ -89,6 +100,8 @@ flowchart TB
   style sys fill:#fffbeb,stroke:#b45309,stroke-width:1.5px,stroke-dasharray:6 4,color:#78350f
 ```
 
+</div>
+
 | Service | Who can reach it | Tools |
 |---|---|---|
 | `brain-private` | The owner's computer, through an SSH tunnel | The three read tools: `search`, `read_entry`, `open_items` |
@@ -99,8 +112,12 @@ The write tools are `add_entry`, `confirm_entry`, `track_items` and `set_item_st
 
 ## Components
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Components diagram">
+
 ```mermaid
 flowchart TB
+  accTitle: Components
+  accDescr: records.py parses and validates the records, index.py builds index.db, search.py queries it and server.py exposes the tools to the MCP client. With writes on, writes.py and gitrepo.py commit records and originals. With hybrid search on, semantic.py embeds records and queries and keeps a vector cache in embeddings.db.
     subgraph data[Private data repository on the server]
         MD[records in &lt;domain&gt;/&lt;type&gt;/*.md<br/>YAML front matter + Markdown body]
         ATT[originals in &lt;domain&gt;/attachments/<br/>PDFs and photos]
@@ -128,6 +145,8 @@ flowchart TB
     SEM <-.-> EMB
     Q -. embed the query .-> SEM
 ```
+
+</div>
 
 With `--semantic off` (the default) the dotted paths do not exist: no model is loaded and no vector table is built.
 
@@ -174,10 +193,16 @@ Free Markdown body.
 Two rules carry most of the domain safety:
 
 1. **`review_status`.** A record added by an AI enters as `pending`. It moves to `confirmed` only when the owner says so ([ADR 005](docs/adr/005-pending-before-confirmed.md)). A tracking checklist is saved as `confirmed`, because the owner approves its items first ([ADR 020](docs/adr/020-tracking-what-was-done.md)).
-2. **`prescription` vs `medication_use`.** Being prescribed something is not evidence of taking it. They are separate records linked by id.
+2. **`prescription` vs `medication_use`.** Being prescribed something is not evidence of taking it. They are separate records linked by id. What the owner actually did is a checklist next to the record, which never edits the transcription.
+
+A date keeps the precision it was recorded with: `2026-03` never becomes a day.
+
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Data model diagram">
 
 ```mermaid
 erDiagram
+  accTitle: Data model
+  accDescr: A record keeps up to five originals and may have one tracking checklist with up to thirty items. Commits create or change records. Each record is rebuilt into one index row, which has a vector when hybrid search is on.
   RECORD ||--o{ ORIGINAL : "keeps, up to 5"
   RECORD ||--o| TRACKING : "is tracked by"
   TRACKING ||--|{ ITEM : "lists, up to 30"
@@ -218,6 +243,8 @@ erDiagram
   }
 ```
 
+</div>
+
 Records, originals and checklists live in the Git repository. Index rows and vectors are derived from them.
 
 ## Flows
@@ -226,8 +253,12 @@ Records, originals and checklists live in the Git repository. Index rows and vec
 
 The main path, through the gateway. `brain-public` answers the same way, with its own OAuth token in place of the assertion.
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Query sequence diagram">
+
 ```mermaid
 sequenceDiagram
+  accTitle: Query
+  accDescr: The client calls the gateway, which signs the call to brain-gateway. The service checks the assertion, then queries the index within the domains the caller may read. When a record matches, the client reads it and answers with its source. When nothing matches or the record is out of scope, the result is empty in the same way.
   autonumber
   participant U as Owner
   participant C as MCP client
@@ -254,6 +285,8 @@ sequenceDiagram
   end
 ```
 
+</div>
+
 ### Rebuild
 
 A rebuild loads and validates every record first. If any record is invalid, nothing is written and the current index keeps serving. On success, the new index is written to a temporary file and moved over the old one with `os.replace`, which is atomic on the same filesystem.
@@ -269,8 +302,12 @@ From the phone, step by step:
 5. The assistant proposes a checklist of what the prescription asks for. I approve it, and `track_items` saves it. Weeks later I say "I did the blood test", and only that item changes.
 6. Months later, "what is still open?" returns the open items, each with the id of the record it came from.
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Capture sequence diagram">
+
 ```mermaid
 sequenceDiagram
+  accTitle: Capture
+  accDescr: The client asks for a one-time link and the owner sends the original through it. add_entry commits the record as pending together with the original. The owner compares the transcription with the photo and confirms, and confirm_entry commits the new status.
   autonumber
   participant U as Owner
   participant C as MCP client
@@ -297,6 +334,8 @@ sequenceDiagram
   S->>R: one commit: review_status = confirmed
 ```
 
+</div>
+
 How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md)):
 
 | Step | Module | Rule |
@@ -310,8 +349,12 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 
 ## Deployment
 
+<div class="diagram not-content" tabindex="0" role="region" aria-label="Deployment diagram">
+
 ```mermaid
 flowchart LR
+  accTitle: Deployment
+  accDescr: One server. A reverse proxy is the public entry to mcp-gateway, to brain-public and to the file routes of brain-gateway. mcp-gateway reaches brain-gateway on an internal network, and the owner's computer reaches brain-private through an SSH tunnel. The services share the records volume, read-only for brain-private, which is copied to an off-site backup. An uptime check calls the public URLs every five minutes.
   net["<b>Internet</b><br/>MCP clients, browser"]:::ext
   pc["<b>Owner's computer</b>"]:::ext
 
@@ -345,6 +388,8 @@ flowchart LR
   classDef store fill:#eef2ff,stroke:#4338ca,stroke-width:1.5px,color:#1e1b4b
   style host fill:#fffbeb,stroke:#b45309,stroke-width:1.5px,stroke-dasharray:6 4,color:#78350f
 ```
+
+</div>
 
 - **One reverse proxy is the only public entry.** No container publishes a port to the internet.
 - **`/mcp` of `brain-gateway` is never routed.** The proxy sends it only the file routes.

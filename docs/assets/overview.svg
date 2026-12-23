@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 230" width="720" height="230" role="img" aria-labelledby="title desc">
+  <title id="title">Personal Brain overview</title>
+  <desc id="desc">I ask from my phone: what did the dermatologist prescribe in March? The AI assistant searches Personal Brain, which checks access, looks up my records (Markdown files in Git, plus a search index, on my own server) and labels what is unreviewed. Records with source and status, or nothing, go back to the assistant, which returns a sourced answer.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #334155; text-anchor: middle; }
+    .name { font-size: 14px; font-weight: 600; fill: #0f172a; }
+    .label { font-size: 12.5px; fill: #475569; }
+    .box { fill: #f1f5f9; stroke: #64748b; stroke-width: 1.5; }
+    .core .box { fill: #d1fae5; stroke: #047857; stroke-width: 2; }
+    .core text { fill: #064e3b; }
+    .go { fill: none; stroke: #475569; stroke-width: 2.5; }
+    .back { fill: none; stroke: #64748b; stroke-width: 1.5; }
+  </style>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 10 5 0 10z" fill="#475569"/></marker>
+  </defs>
+  <rect id="background" x="0.5" y="0.5" width="719" height="229" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+
+  <g id="box-ask">
+    <rect class="box" x="10" y="18" width="112" height="136" rx="8"/>
+    <text class="name" x="66" y="46">I ask from</text>
+    <text class="name" x="66" y="64">my phone</text>
+    <text x="66" y="86">What did the</text>
+    <text x="66" y="103">dermatologist</text>
+    <text x="66" y="120">prescribe in</text>
+    <text x="66" y="137">March?</text>
+  </g>
+  <g id="box-assistant">
+    <rect class="box" x="188" y="18" width="120" height="136" rx="8"/>
+    <text class="name" x="248" y="73">AI assistant</text>
+    <text x="248" y="95">Claude or another</text>
+    <text x="248" y="112">MCP client</text>
+  </g>
+  <g id="box-brain" class="core">
+    <rect class="box" x="370" y="18" width="132" height="136" rx="8"/>
+    <text class="name" x="436" y="55">Personal Brain</text>
+    <text x="436" y="77">checks access,</text>
+    <text x="436" y="94">finds the record,</text>
+    <text x="436" y="111">labels what is</text>
+    <text x="436" y="128">unreviewed</text>
+  </g>
+  <g id="box-records">
+    <path class="box" d="M564 30v112c0 7 33 12 73 12s73-5 73-12V30"/>
+    <ellipse class="box" cx="637" cy="30" rx="73" ry="12"/>
+    <text class="name" x="637" y="72">My records</text>
+    <text x="637" y="94">Markdown files in Git,</text>
+    <text x="637" y="111">plus a search index</text>
+    <text x="637" y="128">on my own server</text>
+  </g>
+
+  <g id="arrow-question">
+    <path class="go" d="M122 86H186" marker-end="url(#head)"/>
+    <text class="label" x="153" y="77">question</text>
+  </g>
+  <g id="arrow-search">
+    <path class="go" d="M308 86H368" marker-end="url(#head)"/>
+    <text class="label" x="337" y="77">search</text>
+  </g>
+  <g id="arrow-looks-up">
+    <path class="go" d="M502 86H562" marker-end="url(#head)"/>
+    <text class="label" x="531" y="77">looks up</text>
+  </g>
+  <g id="arrow-records-back">
+    <path class="back" d="M436 154V182Q436 190 428 190H284Q276 190 276 182V157" marker-end="url(#head)"/>
+    <text class="label" x="356" y="209">records with source and status, or nothing</text>
+  </g>
+  <g id="arrow-answer-back">
+    <path class="back" d="M220 154V182Q220 190 212 190H74Q66 190 66 182V157" marker-end="url(#head)"/>
+    <text class="label" x="143" y="209">sourced answer</text>
+  </g>
+</svg>

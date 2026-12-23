@@ -8,23 +8,7 @@
 
 A small Python service that speaks the [Model Context Protocol](https://modelcontextprotocol.io). Claude and other MCP clients can search and read my records and, with my approval in the conversation, add new ones. Search results and full records carry their source and review status, and what an AI transcribes stays `pending` until I confirm it.
 
-```mermaid
-flowchart LR
-  ask["<b>I ask from my phone</b><br/>What did the dermatologist<br/>prescribe in March?"]:::ext
-  ai["<b>AI assistant</b><br/>Claude or another<br/>MCP client"]:::ext
-  brain["<b>Personal Brain</b><br/>checks access, finds the record,<br/>labels what is unreviewed"]:::core
-  rec[("<b>My records</b><br/>Markdown files in Git,<br/>plus a search index,<br/>on my own server")]:::store
-
-  ask == "question" ==> ai
-  ai == "search" ==> brain
-  brain == "looks up" ==> rec
-  brain -- "records with source and status, or nothing" --> ai
-  ai -- "sourced answer" --> ask
-
-  classDef ext fill:#e2e8f0,stroke:#475569,stroke-width:1.5px,color:#0f172a
-  classDef core fill:#ecfdf5,stroke:#047857,stroke-width:1.5px,color:#064e3b
-  classDef store fill:#eef2ff,stroke:#4338ca,stroke-width:1.5px,color:#1e1b4b
-```
+<img src="docs/assets/overview.svg" width="720" alt="I ask from my phone: what did the dermatologist prescribe in March? The AI assistant searches Personal Brain, which checks access, looks up my records (Markdown files in Git, plus a search index, on my own server) and labels what is unreviewed. Records with source and status, or nothing, go back to the assistant, which returns a sourced answer.">
 
 ## Documentation
 

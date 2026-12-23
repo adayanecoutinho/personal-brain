@@ -10,6 +10,13 @@ that holds the records) and `<backup tool>` (the restic repository and its
 password, kept outside this repository). Nothing here holds a real address,
 identifier or secret.
 
+Two services can write records: `<public service>`, and `brain-gateway`
+([deploy-gateway.md](deploy-gateway.md)) when it runs with `--writable`. A lock
+file in the `.git` folder of the data repository makes them commit one at a time
+([ADR 021](adr/021-gateway-backend-mode.md#5-transition-from-brain-public)).
+Below, "the writers" means every service that runs with `--writable`.
+`<private service>` never writes.
+
 Two rules apply to every section:
 
 - Logs and checks never include record content, query terms, file names or
@@ -149,7 +156,8 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
 1. Save the compose file that is deployed, with a date in its name, outside this
    repository.
 2. Write down the image tag or commit that is running:
-   `docker inspect -f '{{.Config.Image}}' <container>` for both services.
+   `docker inspect -f '{{.Config.Image}}' <container>` for every service,
+   `brain-gateway` included.
 3. Write down the data repository `HEAD` (command above).
 4. Do it outside the backup windows.
 5. If the new version changes `auth.db` or `uploads.db`, read its ADR for
@@ -163,12 +171,14 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    stay as they are.
 3. Checks after the rollback:
    - `/health` is `200` and `POST /mcp` without a token is `401`;
-   - both containers report `healthy`;
+   - every container reports `healthy`;
    - `python scripts/check-deploy.py <compose actually deployed>` passes (use
      `--stage private-only` while the route is meant to stay closed);
    - `docker inspect` on `<private service>` shows `"RW": false` for
      `/data/records`;
-   - the data repository `HEAD` equals the one written down before;
+   - the data repository `HEAD` equals the one written down before, or is a
+     descendant of it (`git merge-base --is-ancestor <written down> HEAD`) when a
+     writer committed in the meantime. Anything else is a failure;
    - the uptime check is back to "up" within 5 minutes.
 
 ### Rolling back the gateway backend
@@ -259,10 +269,16 @@ really lost data):
 **Commits made after the snapshot are lost by the restore.** The restored
 repository stops at the snapshot. Every record written in production after it
 exists only in the damaged folder. Recover those commits from that folder (step
-6) before the service writes again.
+6) before any service writes again.
 
-1. Stop `<public service>`, the only service that writes. `<private service>`
-   mounts the repository read-only and can stay up until step 8.
+1. Stop all the writers: `<public service>`, and `brain-gateway` when it runs
+   with `--writable`. Stopping only one leaves the other committing. The write
+   lock does not protect a restore: it lives inside the `.git` folder that is
+   being replaced, and the commands below do not take it. Confirm with
+   `docker ps` that they are stopped before step 2, and keep them stopped until
+   step 8. Stopping `brain-gateway` also cuts its open upload and download links.
+   `<private service>`, and a `brain-gateway` without `--writable`, mount the
+   repository read-only and can stay up until step 8.
 2. Move the damaged folder aside to `<moved-aside folder>`. Do not delete it
    until step 6 is checked: it holds the only copy of the commits made after the
    snapshot. If it still reads, write down its `HEAD` as `<old HEAD>`, as the
@@ -312,11 +328,19 @@ exists only in the damaged folder. Recover those commits from that folder (step
    until it restarts. The unit name and its install notes live in the private
    ops repository. Check that the SFTP view lists the restored files, including
    the recovered ones.
-8. Start `<public service>` and restart `<private service>`. If its mount of
-   the data repository is a folder on the host, it may still follow the folder
-   that was moved aside; a restart is harmless for a read-only service. The
-   index is rebuilt on start. Check `/health`, `POST /mcp` without a token
-   (`401`) and that both services are `healthy`.
+8. Only when the checks in steps 5 to 7 pass, bring the services back,
+   read-only ones first:
+   - Restart `<private service>`, and `brain-gateway` if it runs without
+     `--writable`. If the mount of the data repository is a folder on the host,
+     a service that stayed up may still follow the folder that was moved aside; a
+     restart is harmless for a read-only service. The index is rebuilt on start.
+     Wait until they are `healthy`.
+   - Start the writers stopped in step 1.
+   - Check `/health` and `POST /mcp` without a token (`401`) on
+     `<public service>`, `POST /mcp` without the assertion (`401`) on
+     `brain-gateway` from the internal network
+     ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)), and that every
+     service is `healthy`.
 9. The data repository has no remote and never goes to GitHub
    ([ADR 009](adr/009-public-code-private-data.md)). The backup is its only
    second copy; take a fresh backup after the restore.

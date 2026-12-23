@@ -36,6 +36,7 @@ export function convert(source, text, root) {
   const link = (target) => {
     if (EXTERNAL.test(target)) return target;
     const { repoPath, hash, isDirectory } = resolve(target);
+    if (repoPath.startsWith(ASSETS) && ASSET_TYPES.test(repoPath)) return asset(target);
     if (repoPath in PAGES) {
       const slug = PAGES[repoPath];
       return `${BASE}${slug === 'index' ? '' : `${slug}/`}${hash}`;

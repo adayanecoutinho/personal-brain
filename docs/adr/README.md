@@ -28,4 +28,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [022](022-attachments-through-the-gateway.md) | Attachments through the gateway | Accepted |
 | [023](023-studies-domain.md) | A studies domain for study notes | Accepted |
 | [024](024-hybrid-search-and-answer-evaluation.md) | Hybrid search and answer evaluation | Accepted |
-| [025](025-documentation-site.md) | A documentation site with Starlight on GitHub Pages | Proposed |
+| [025](025-documentation-site.md) | A documentation site with Starlight on GitHub Pages | Accepted |

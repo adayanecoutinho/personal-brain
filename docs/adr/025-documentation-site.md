@@ -1,6 +1,6 @@
 # 025. A documentation site with Starlight on GitHub Pages
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
 - **Builds on:** [ADR 009](009-public-code-private-data.md) (public code, private data)
 

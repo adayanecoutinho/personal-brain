@@ -2,8 +2,20 @@
 
 Every command below runs on your machine, on the fictional records in [examples/records](../examples/records). The outputs are real, copied from a run.
 
-<!-- Media: the recording and one still per scene go here, from docs/assets/. -->
-*A short recording will be added here.*
+<video controls playsinline preload="metadata" width="450" height="560" poster="assets/demo-poster.png" src="assets/demo.mp4" aria-label="Recording of the demo, described in the text below">
+</video>
+
+[Open the recording](assets/demo.mp4) (MP4, 71 seconds, no sound, English captions, 3.3 MB).
+
+What it shows:
+
+1. **0:00** A fictional prescription, as a plain Markdown file.
+2. **0:11** A search for "dermatology" returns two records. The source, the hash and the review status of each one are highlighted.
+3. **0:29** A search for "ultrasound" returns two records, both `pending`.
+4. **0:43** A search for "MRI" returns `[]`.
+5. **0:50** A search for "médico do estômago" ("stomach doctor") returns `[]`. Then a table of evaluation results shows what hybrid search finds: 8 of 8 paraphrases in Portuguese and 1 of 3 in English.
+
+The commands ran during the recording, and the text of each output is unchanged. The terminal window is drawn, the typing is animated, and the wait for each command is cut. The last table is a saved evaluation result, not a live search.
 
 ## Set up
 

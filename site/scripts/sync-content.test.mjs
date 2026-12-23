@@ -21,6 +21,7 @@ before(() => {
   write('docs/assets/wide.svg', '<svg/>');
   write('docs/assets/tall.svg', '<svg/>');
   write('docs/assets/unused.svg', '<svg/>');
+  write('docs/assets/clip.mp4', 'video');
 });
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -42,6 +43,19 @@ test('picture, img and Markdown images point at the copied assets', () => {
   );
   assert.equal(body('![a](assets/wide.svg)'), '![a](/personal-brain/assets/wide.svg)');
   assert.equal(body('[![a](assets/wide.svg)](demo.md)'), '[![a](/personal-brain/assets/wide.svg)](/personal-brain/demo/)');
+});
+
+test('a video, its poster and a plain link to it point at the copied assets', () => {
+  const { body: page, assets } = convert(
+    'docs/demo.md',
+    '<video controls poster="assets/wide.svg" src="assets/clip.mp4">\n</video>\n\n[Open](assets/clip.mp4)',
+    root,
+  );
+  assert.equal(
+    page,
+    '<video controls poster="/personal-brain/assets/wide.svg" src="/personal-brain/assets/clip.mp4">\n</video>\n\n[Open](/personal-brain/assets/clip.mp4)',
+  );
+  assert.deepEqual([...assets].sort(), ['docs/assets/clip.mp4', 'docs/assets/wide.svg']);
 });
 
 test('code is untouched and HTML comments are dropped', () => {

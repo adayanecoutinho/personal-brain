@@ -163,6 +163,20 @@
   white-space: nowrap;
 }
 
+/* Overview results beside the sidebars, where the text column is narrowest: long file
+   names in Source may wrap. The width keeps them on one line wherever they fit. */
+@media (min-width: 50rem) and (max-width: 80rem) {
+  .sl-markdown-content:has(> picture) :is(th, td):not(:first-child) {
+    padding-inline-start: 0.5rem;
+  }
+  .sl-markdown-content:has(> picture) td:last-child {
+    width: 13rem;
+  }
+  .sl-markdown-content:has(> picture) td:last-child code {
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Overview results on phones: Source gets its own line under each result. */
 @media (max-width: 640px) {
   .sl-markdown-content:has(> picture) tr {

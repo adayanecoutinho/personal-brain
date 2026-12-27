@@ -1,6 +1,6 @@
 # 008. Tunnel-only access until OAuth exists
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 015](015-oauth-with-github-login.md) (the phase 3 exposure) and [ADR 026](026-retire-brain-public-and-brain-private.md) (since 2026-12-27 no service in production is reached through the tunnel)
 - **Date:** 2026-11-25
 
 ## Context

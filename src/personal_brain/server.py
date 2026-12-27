@@ -186,7 +186,7 @@ def create_server(
     auth_enabled = auth_provider is not None
     if gateway and auth_enabled:
         # Gateway mode never runs the OAuth server (ADR 021). Its only public routes are the
-        # file routes, authenticated by their one-time token (ADR 022).
+        # file routes, authenticated by the token in the URL (ADR 022).
         raise ValueError("gateway mode takes no auth provider")
     if gateway and (uploads is None) != (not public_url):
         raise ValueError("gateway mode takes uploads and a public URL together, or neither")

@@ -49,7 +49,7 @@ Connect it to Claude Desktop (stdio) by adding to `claude_desktop_config.json`:
 }
 ```
 
-### Run as a container (server deployment)
+### Run as a container
 
 ```sh
 docker build -t personal-brain .
@@ -58,7 +58,7 @@ docker run -d --name personal-brain -p 127.0.0.1:8000:8000 \
 # MCP endpoint: http://127.0.0.1:8000/mcp  ·  health: http://127.0.0.1:8000/health
 ```
 
-Records are mounted read-only and the index is rebuilt at start ([ADR 010](docs/adr/010-container-deployment.md)).
+This mode has no login. It is for local use and is not in production, so keep the port on `127.0.0.1`. Records are mounted read-only and the index is rebuilt at start ([ADR 010](docs/adr/010-container-deployment.md)).
 
 The container listens on `0.0.0.0`, but `/mcp` still accepts only a loopback `Host` (`127.0.0.1`, `localhost` or `[::1]`, any port, so an SSH tunnel works) and a loopback `Origin`. To reach it by another name, list the exact `host:port` values in `BRAIN_MCP_ALLOWED_HOSTS` (comma-separated); the list replaces the loopback default.
 
@@ -108,7 +108,7 @@ npm run dev
 | `search(query, limit=5, domain=None, date_from=None, date_to=None, review_status=None, event_type=None)` | Full-text search within the caller's scope (exact words first, then word variants by prefix), optionally narrowed by domain, period, review status or event type. Tracking checklists are left out unless `event_type` is `tracking` ([ADR 014](docs/adr/014-prefix-matching-and-filters.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). `pending` means the transcription has not been reviewed, not that a checklist item is still open | `id`, `domain`, `event_type`, `date`, `review_status`, `title`, `snippet`, `source`, `sha256`; with `--semantic on` also `match` (`keyword`, `semantic` or `both`) |
 | `read_entry(id)` | Read one full record | All fields plus `body`, `attachments` (name, type and size of each original) and, when the record has one, `origin` (where the text came from; `source` stays the file path). A record with a checklist also returns a `tracking` summary (counts of `open`, `done` and `wont_do` items) |
 
-Search results also carry `has_original`. `open_items` lists checklist items that are still open ([ADR 020](docs/adr/020-tracking-what-was-done.md)). With `serve --writable` (on `brain-public`, and on `brain-gateway` when it validates writes), seven more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). There is no edit, delete or general list tool.
+Search results also carry `has_original`. `open_items` lists checklist items that are still open ([ADR 020](docs/adr/020-tracking-what-was-done.md)). With `serve --writable` (on `brain-gateway` in production), seven more tools ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md), [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md)). There is no edit, delete or general list tool.
 
 | Tool | Purpose | Needs |
 |---|---|---|
@@ -120,23 +120,24 @@ Search results also carry `has_original`. `open_items` lists checklist items tha
 | `create_upload_link(domain)` | One-time link (10 minutes, one file) to send an original from the phone | read and write scope |
 | `create_download_link(id, name)` | Link (10 minutes) that opens one original; the model never gets the bytes | read scope |
 
-Behind the MCP gateway (`serve --gateway`, [ADR 021](docs/adr/021-gateway-backend-mode.md)), the scopes come from the gateway's signed assertion instead of an OAuth token. That mode has the three read tools and, with `--writable`, the four write tools. With `--uploads` and `--public-url` it also has the upload, download and attach tools, and serves only the file routes `/upload/` and `/download/` publicly; `/mcp` stays internal ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)).
+In production, MCP clients reach the Brain only through the MCP gateway ([ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md)). In that mode (`serve --gateway`, [ADR 021](docs/adr/021-gateway-backend-mode.md)), the scopes come from the gateway's signed assertion instead of an OAuth token. It has the three read tools and, with `--writable`, the four write tools. With `--uploads` and `--public-url` it also has the upload, download and attach tools, and serves only the file routes `/upload/` and `/download/` publicly; `/mcp` stays internal ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)).
 
 ## Roadmap
 
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Record format, index, read tools, tests, CI; data repository and off-site backup, restore proven before any real data | done |
-| 2 | Read access from Claude Desktop through an SSH tunnel; evaluation with a fixed question set | done |
+| 2 | Read access from Claude Desktop through an SSH tunnel (retired in phase 7); evaluation with a fixed question set | done |
 | 3 | OAuth (GitHub login, single user) and mobile clients | done |
-| 4 | Capture from chat: pending records, confirmation, originals through one-time links, checklists of what was done | done |
+| 4 | Capture from chat: pending records, confirmation, originals sent through one-time links and opened through links that expire, checklists of what was done | done |
 | 5 | Operations: uptime alert, restore test with real data, runbook | done |
 | 6 | One connector through the MCP gateway, originals included; hybrid search on `brain-gateway` (since 2026-12-21) | done |
-| Next | A read-only web view for the owner; the training domain with real data; hybrid search on `brain-public` | planned |
+| 7 | The gateway as the only way in for MCP clients: `brain-public` and `brain-private` retired from production (2026-12-27, [ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md)) | done |
+| Next | A read-only web view for the owner; the training domain with real data | planned |
 
 ## Operations
 
-Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The public-access setup is in [docs/deploy-oauth.md](docs/deploy-oauth.md); the gateway backend setup is in [docs/deploy-gateway.md](docs/deploy-gateway.md).
+Alerts, login problems, rollback and restore are in the [runbook](docs/runbook.md). The production setup, behind the MCP gateway, is in [docs/deploy-gateway.md](docs/deploy-gateway.md). The setup of the mode with its own OAuth login, which is not in production, is in [docs/deploy-oauth.md](docs/deploy-oauth.md).
 
 ## Credits
 

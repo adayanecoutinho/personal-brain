@@ -13,7 +13,7 @@ This document explains how Personal Brain is built and why. Each decision links 
 
 ## Context
 
-Thick arrows are the main path: one connector in the assistant, through [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), a separate project that puts one login in front of several MCP servers.
+Thick arrows show the only way in for an MCP client: one connector in the assistant, through [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), a separate project that puts one login in front of several MCP servers.
 
 <div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Context diagram">
 
@@ -41,7 +41,7 @@ config:
 ---
 flowchart TB
   accTitle: Context
-  accDescr: The owner asks through an MCP client. Calls reach Personal Brain through mcp-gateway, the main path, or directly. GitHub only confirms identity, for mcp-gateway and for direct OAuth. The owner sends and opens originals through links that expire. A scheduled copy of the records goes to an off-site backup.
+  accDescr: The owner asks through an MCP client. Calls reach Personal Brain only through mcp-gateway. GitHub only confirms identity, for mcp-gateway. The owner sends and opens originals through links that expire. A scheduled copy of the records goes to an off-site backup.
   owner(["<b>Owner</b><br/>the only user"]):::ext
   client["<b>MCP client</b><br/>Claude, phone and desktop"]:::ext
   gateway["<b>mcp-gateway</b><br/>one connector,<br/>several backends"]:::ext
@@ -53,9 +53,7 @@ flowchart TB
   client == "MCP,<br/>HTTPS + OAuth" ==> gateway
   gateway == "MCP, HTTP +<br/>signed assertion" ==> brain
   gateway -. "checks identity" .-> github
-  client -- "MCP, direct:<br/>HTTPS + OAuth<br/>or SSH tunnel" --> brain
   owner -- "originals,<br/>HTTPS links<br/>that expire" --> brain
-  brain -. "checks identity,<br/>direct OAuth only" .-> github
   brain -- "scheduled copy<br/>of the records" --> backup
 
   classDef ext fill:#e2e8f0,stroke:#475569,stroke-width:1.5px,color:#0f172a
@@ -68,7 +66,7 @@ flowchart TB
 
 ## Services
 
-Three services run from one image. They differ in how a caller proves who it is and in whether they can write.
+One service runs in production, `brain-gateway`. The same image has two other modes, which are not in production.
 
 <div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Services diagram">
 
@@ -83,20 +81,16 @@ config:
 ---
 flowchart TB
   accTitle: Services
-  accDescr: mcp-gateway calls brain-gateway, the main path. MCP clients can also call brain-public with OAuth, and the owner's computer reaches brain-private through an SSH tunnel. All three query their own search index and read one Git data repository. Only brain-gateway and brain-public commit to it and stage uploads. brain-public keeps auth.db. The repository is copied to an off-site backup.
-  desktop["<b>Owner's computer</b><br/>Claude Desktop, CLI"]:::ext
+  accDescr: MCP clients reach mcp-gateway, which calls brain-gateway. brain-gateway queries its search index, commits to one Git data repository and stages uploads. The owner's browser opens the file links. The repository is copied to an off-site backup.
   client["<b>MCP client</b><br/>phone, desktop, web"]:::ext
   browser["<b>Owner's browser</b><br/>opens the file links"]:::ext
   gateway["<b>mcp-gateway</b><br/>separate service"]:::ext
   github["<b>GitHub</b><br/>login only"]:::ext
 
-  subgraph sys["Personal Brain: three services, one image"]
-    priv["<b>brain-private</b><br/>Python,<br/>read-only, no auth"]:::core
-    pub["<b>brain-public</b><br/>Python, OAuth 2.1, writes"]:::sec
+  subgraph sys["Personal Brain"]
     gwb["<b>brain-gateway</b><br/>Python, signed identity, writes,<br/>hybrid search"]:::sec
-    auth[("<b>auth.db</b><br/>SQLite, clients and<br/>token digests")]:::store
-    up[("<b>Uploads</b><br/>staged originals and uploads.db,<br/>one per writable service")]:::store
-    idx[("<b>Search index</b><br/>SQLite FTS5, one per service<br/>vectors and embeddings.db<br/>only on<br/>brain-gateway")]:::store
+    up[("<b>Uploads</b><br/>staged originals<br/>and uploads.db")]:::store
+    idx[("<b>Search index</b><br/>SQLite FTS5,<br/>vectors and<br/>embeddings.db")]:::store
     repo[("<b>Data repository</b><br/>Git: Markdown, YAML, originals")]:::store
   end
 
@@ -105,20 +99,10 @@ flowchart TB
   client == "MCP over HTTPS + OAuth" ==> gateway
   gateway == "HTTP + X-Gateway-Assertion" ==> gwb
   gateway -. "identity" .-> github
-  client -- "MCP over HTTPS + OAuth" --> pub
-  pub -. "identity" .-> github
-  desktop -- "MCP over SSH tunnel" --> priv
   browser -- "/upload/ and /download/" --> gwb
-  browser -- "/upload/ and /download/" --> pub
-  pub --> auth
-  pub --> up
   gwb --> up
   gwb == "query" ==> idx
-  pub -- "query" --> idx
-  priv -- "query" --> idx
   gwb == "one commit per write" ==> repo
-  pub -- "one commit per write" --> repo
-  priv -- "read-only mount" --> repo
   repo -. "rebuilt from the records" .-> idx
   repo -- "scheduled copy" --> backup
 
@@ -131,13 +115,15 @@ flowchart TB
 
 </div>
 
-| Service | Who can reach it | Tools |
-|---|---|---|
-| `brain-private` | The owner's computer, through an SSH tunnel | The three read tools: `search`, `read_entry`, `open_items` |
-| `brain-public` | MCP clients on the internet, with this service's own OAuth token ([ADR 015](docs/adr/015-oauth-with-github-login.md)) | Read, write and file tools |
-| `brain-gateway` | Only mcp-gateway, on an internal network, with a signed assertion per call ([ADR 021](docs/adr/021-gateway-backend-mode.md)). Its file links are public and carry their own token, valid for 10 minutes ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)) | Read, write and file tools |
+| Mode | In production | Who can reach it | Tools |
+|---|---|---|---|
+| `serve --gateway` | Yes, as `brain-gateway` | Only mcp-gateway, on an internal network, with a signed assertion per call ([ADR 021](docs/adr/021-gateway-backend-mode.md)). Its file links are public and carry their own token, valid for 10 minutes ([ADR 022](docs/adr/022-attachments-through-the-gateway.md)) | Read, write and file tools |
+| `serve --auth` | No. It ran as `brain-public` until 27 December 2026 | MCP clients, with this project's own OAuth login ([ADR 015](docs/adr/015-oauth-with-github-login.md)) | Read, write and file tools |
+| `serve`, without a login | No. It ran as `brain-private` until 27 December 2026 | Local use, on the same computer | Read tools. Over HTTP, `--writable` starts only on a loopback address |
 
-The write tools are `add_entry`, `confirm_entry`, `track_items` and `set_item_status`. The file tools are `create_upload_link`, `create_download_link` and `attach_to_entry`. Every service rebuilds its own index at start.
+The read tools are `search`, `read_entry` and `open_items`. The write tools are `add_entry`, `confirm_entry`, `track_items` and `set_item_status`. The file tools are `create_upload_link`, `create_download_link` and `attach_to_entry`. Each process rebuilds its own index at start.
+
+Why the other two services were retired, and how to bring them back, is in [ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md). The code of both modes is still in the repository.
 
 ## Components
 
@@ -187,7 +173,7 @@ With `--semantic off` (the default) the dotted paths do not exist: no model is l
 | `search.py` | Read-only queries. User input is tokenized and quoted, so it can never be FTS5 syntax. With `--semantic on`, vector results fill the slots the keyword results leave, above a similarity floor (0.848). | [ADR 003](docs/adr/003-sqlite-fts5-index.md), [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
 | `semantic.py` | Only with `--semantic on` (on `serve`, `build` and `eval`; off by default). Runs `multilingual-e5-small` on CPU from a local directory inside the image, never from the network. The vectors go into a `records_vec` table of `index.db`, swapped in with the text. `embeddings.db`, next to the index, caches them by record sha256, so a rebuild embeds only new or changed records. Both are derived: outside git and the backup, and recreated from the records. | [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
 | `server.py` | Exposes `search`, `read_entry` and `open_items` over MCP; with `--writable`, also the write tools and, with `--uploads`, the file tools. A refusal is a result with `isError: true` and the text `{"error": "<code>"}`. | [ADR 001](docs/adr/001-python-and-official-mcp-sdk.md), [ADR 006](docs/adr/006-read-only-tools-first.md), [ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs/adr/018-attachments.md) |
-| `auth/`, `gateway.py` | The two ways to identify a caller: the embedded OAuth server, or the assertion signed by mcp-gateway. Both end in the domains the caller may read and write. | [ADR 015](docs/adr/015-oauth-with-github-login.md), [ADR 021](docs/adr/021-gateway-backend-mode.md) |
+| `auth/`, `gateway.py` | The two ways to identify a caller: the assertion signed by mcp-gateway, used in production, or the embedded OAuth server, not in production since 27 December 2026. Both end in the domains the caller may read and write. | [ADR 015](docs/adr/015-oauth-with-github-login.md), [ADR 021](docs/adr/021-gateway-backend-mode.md), [ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md) |
 | `writes.py`, `gitrepo.py`, `refresh.py` | Builds and commits records, one writer at a time; keeps each index in step with HEAD. | [ADR 017](docs/adr/017-writes-from-chat.md) |
 | `tracking.py`, `byteedit.py` | Checklists of what was done, next to the record they follow; edits that keep every other byte of a file. | [ADR 019](docs/adr/019-attach-to-existing-record.md), [ADR 020](docs/adr/020-tracking-what-was-done.md) |
 | `uploads.py`, `attachment_routes.py`, `migrate.py` | Upload links (one file, 10 minutes) and download links (10 minutes) for originals; one-time migration of Obsidian links. | [ADR 018](docs/adr/018-attachments.md) |
@@ -201,7 +187,7 @@ Off by default, and on in production for `brain-gateway` since 21 December 2026 
 - **Scope and filters are applied in SQL** before any vector is scored.
 - **Each result says how it matched:** `keyword`, `semantic` or `both`.
 
-What it gains and costs is in [Quality](docs/quality.md). `brain-public` stays keyword-only.
+What it gains and costs is in [Quality](docs/quality.md).
 
 ## Record model
 
@@ -280,7 +266,7 @@ Records, originals and checklists live in the Git repository. Index rows and vec
 
 ### Query
 
-The main path, through the gateway. `brain-public` answers the same way, with its own OAuth token in place of the assertion.
+The path of a question from the phone, through the gateway.
 
 <div class="diagram not-content" data-pagefind-ignore tabindex="0" role="region" aria-label="Query sequence diagram">
 
@@ -320,6 +306,8 @@ sequenceDiagram
 
 A rebuild loads and validates every record first. If any record is invalid, nothing is written and the current index keeps serving. On success, the new index is written to a temporary file and moved over the old one with `os.replace`, which is atomic on the same filesystem.
 
+A failed rebuild at start leaves `BUILD_FAILED` in the log. The service then keeps serving the previous index (`SERVING_PREVIOUS_INDEX`), or does not start if there is none. When a new commit triggers the rebuild, an invalid record leaves no line in the log.
+
 ### Capture
 
 From the phone, step by step:
@@ -341,11 +329,11 @@ sequenceDiagram
   participant U as Owner
   participant C as MCP client
   box Personal Brain
-    participant S as Writable service<br/>(server.py, writes.py)
+    participant S as brain-gateway<br/>(server.py, writes.py)
     participant R as Data repository<br/>(gitrepo.py)
   end
 
-  Note over C,S: on the main path, tool calls go through mcp-gateway
+  Note over C,S: tool calls go through mcp-gateway
   U->>C: photo of a prescription
   C->>S: create_upload_link("health")
   Note over S: write scope and read scope<br/>of the domain, on every write
@@ -372,9 +360,9 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 | Validate fields | `writes.py` | Lists of ADR 011, real calendar dates in the three precisions of ADR 004 (an unknown date is refused), one-line title up to 120 characters, body up to 20 KB, one-line `source` up to 200 characters, at most 5 originals |
 | Build the file | `writes.py` | The server makes the id (`<date>-<slug>-<4 random>`) and the path (`<domain>/<event type folder>/<id>.md`). The front matter comes from `yaml.safe_dump`; `review_status: pending` is always set by the server; the input `source` is stored as `origin`, because `source` already means the file path in every result. The text must pass `parse_record` and read back the same fields |
 | Commit | `gitrepo.py` | A lock file inside the repository's `.git` folder serializes writers. `git` runs with fixed arguments, no shell, no global or system config, no hooks, author `Personal Brain <brain@localhost>`, message `add <id>` or `confirm <id>`. A failed commit removes the new files and restores a confirmed file |
-| Index | `refresh.py` | The writer rebuilds its index after each commit. Every service compares HEAD with the indexed HEAD at most every 30 seconds, on the next tool call, and rebuild when it moved |
+| Index | `refresh.py` | The writer rebuilds its index after each commit. Every running service compares HEAD with the indexed HEAD at most every 30 seconds, on the next tool call, and rebuilds when it moved. A rebuild that fails keeps the previous index |
 | Originals | `uploads.py`, `attachment_routes.py` | Link tokens stored as HMAC digests in `/data/uploads/uploads.db` (not in `auth.db`). The multipart body is parsed as it streams into the uploads volume. Type from the first bytes, 15 MB limit enforced while reading, 200 MB staging cap, 5 open links per user, server-made file names, claim within 30 minutes, hourly purge of files unclaimed after 30 minutes (a failed purge logs `uploads.purge_failed`), a body without its closing boundary is refused. Symlinks and paths that resolve outside `<domain>/attachments` are refused |
-| Logs | `events.py` | `entry.*` and `attachment.*` events in the auth format. Because the id contains the date and a slug of the title, the line carries `ref=<16 hex of HMAC-SHA256(TOKEN_PEPPER, "log-ref:" + id)>` instead of the id. A plain hash could be guessed. Unexpected errors become `internal_error`, with no message or traceback |
+| Logs | `events.py` | `entry.*` and `attachment.*` events in the auth format. Because the id contains the date and a slug of the title, the line carries `ref=<16 hex of HMAC-SHA256(key, "log-ref:" + id)>` instead of the id. The key is `BRAIN_UPLOADS_PEPPER` on `brain-gateway`, and `TOKEN_PEPPER` in the mode with its own login. A plain hash could be guessed. Unexpected errors become `internal_error`, with no message or traceback |
 
 ## Deployment
 
@@ -404,18 +392,15 @@ config:
 ---
 flowchart TB
   accTitle: Deployment
-  accDescr: One server. A reverse proxy is the public entry to mcp-gateway, to brain-public and to the file routes of brain-gateway. mcp-gateway reaches brain-gateway on an internal network, and the owner's computer reaches brain-private through an SSH tunnel. The services share the records volume, read-only for brain-private, which is copied to an off-site backup. An uptime check calls the public URLs every five minutes.
+  accDescr: One server. A reverse proxy is the public entry to mcp-gateway and to the file routes of brain-gateway. mcp-gateway reaches brain-gateway on an internal network. brain-gateway writes to the records volume, which is copied to an off-site backup. An external monitor, outside the server, calls the public health endpoint of mcp-gateway every five minutes and sends an e-mail when it does not answer. It does not check brain-gateway.
   net["<b>Internet</b><br/>MCP clients, browser"]:::ext
-  pc["<b>Owner's computer</b>"]:::ext
+  monitor["<b>External monitor</b><br/>every 5 minutes,<br/>mcp-gateway only"]:::ext
 
   subgraph host["One server"]
     proxy["<b>Reverse proxy</b><br/>TLS"]:::sec
     gateway["<b>mcp-gateway</b><br/>separate project"]:::ext
     gwb["<b>brain-gateway</b><br/>own index and uploads volumes"]:::core
-    pub["<b>brain-public</b><br/>own index, uploads and auth volumes"]:::core
-    priv["<b>brain-private</b><br/>own index volume"]:::core
     records[("<b>Records volume</b><br/>source of truth")]:::store
-    check["<b>Uptime check</b><br/>host timer,<br/>every 5 minutes"]:::ext
   end
 
   backup[("<b>Off-site backup</b><br/>encrypted, restic")]:::store
@@ -424,12 +409,8 @@ flowchart TB
   proxy == "/mcp, OAuth" ==> gateway
   gateway == "internal network,<br/>signed assertion" ==> gwb
   proxy -- "/upload/ and<br/>/download/<br/>only" --> gwb
-  proxy -- "/mcp, OAuth,<br/>file links" --> pub
-  pc -- "SSH tunnel" --> priv
-  check -- "public URLs: health,<br/>and 401 without<br/>a token" --> proxy
+  monitor -- "public health<br/>endpoint" --> proxy
   gwb == "read-write" ==> records
-  pub -- "read-write" --> records
-  priv -- "read-only" --> records
   records -- "scheduled" --> backup
 
   classDef ext fill:#e2e8f0,stroke:#475569,stroke-width:1.5px,color:#0f172a
@@ -444,9 +425,11 @@ flowchart TB
 - **One reverse proxy is the only public entry.** No container publishes a port to the internet.
 - **`/mcp` of `brain-gateway` is never routed.** The proxy sends it only the file routes.
 - **Indexes are never backed up.** They are rebuilt from the records volume, which is.
-- **Two services may write the same repository.** A lock file in its `.git` folder serializes them, so both must run on the same host.
+- **Only `brain-gateway` writes to the repository.** A lock file in its `.git` folder serializes writers. If a second writable service is added, it must run on the same host.
+- **There is no second search path.** If `mcp-gateway` or `brain-gateway` fails, the Brain cannot be searched from the phone or from the computer until it is back. The files can still be read through a read-only SFTP view while the server is up ([ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md#consequences)).
+- **The only uptime check runs outside the server.** An external monitor calls the public health endpoint of `mcp-gateway` every 5 minutes, so it covers an outage of the whole server. It was tested on 23 December 2026 with an outage and a recovery, and both e-mails arrived. It does not detect a stopped Brain behind `mcp-gateway` or a login problem.
 
-The example layout is in [docker-compose.example.yml](docker-compose.example.yml).
+The example layout is in [docker-compose.example.yml](docker-compose.example.yml). It still includes `brain-private` and `brain-public`, which are not in production.
 
 ## Security and privacy
 

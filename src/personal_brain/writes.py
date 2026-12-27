@@ -250,7 +250,7 @@ def _utc_now() -> str:
 
 
 class Writer:
-    """The single writer of the data repository (only `brain-public` runs one)."""
+    """Writes to the data repository. Only a service that runs with `--writable` has one."""
 
     def __init__(
         self,

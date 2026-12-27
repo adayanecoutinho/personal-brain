@@ -4,7 +4,9 @@ For day-to-day operation (alerts, rollback, restore) see the [runbook](runbook.m
 
 This document lists the steps that only the owner of the data can take. The code in this repository does not create networks, write secrets or change the gateway configuration.
 
-`brain-gateway` is a third container from the same image. It runs `serve --transport http --gateway --semantic on`. Its `/mcp` is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port. With attachments (section 5) the reverse proxy routes its file routes, `/upload/` and `/download/`, and nothing else. `brain-public` and `brain-private` do not change.
+This is the setup in production. `brain-gateway` has been the only Brain service in production since 2026-12-27, when `brain-public` and `brain-private` were retired ([ADR 026](adr/026-retire-brain-public-and-brain-private.md)). Mentions of the other two below are for an owner who also runs one of those modes ([deploy-oauth.md](deploy-oauth.md)).
+
+`brain-gateway` is a separate container from the same image. It runs `serve --transport http --gateway --semantic on`. Its `/mcp` is reached only by the MCP gateway, on the internal Docker network that the two deployments share. It has no published port. With attachments (section 5) the reverse proxy routes its file routes, `/upload/` and `/download/`, and nothing else.
 
 Since 2026-12-21 `brain-gateway` runs with `--semantic on`, the hybrid search of [ADR 024](adr/024-hybrid-search-and-answer-evaluation.md). The model is inside the image and runs offline, with the default floor (0.848) and fill fusion. It raises the service's memory (RSS) from about 79 MB to about 848 MB; check that the server has that much free before you deploy. To turn it off, start the service with `--semantic off` and recreate only `brain-gateway` ([runbook](runbook.md#turning-hybrid-search-off)).
 
@@ -50,6 +52,8 @@ Check the compose you actually deploy:
 python scripts/check-deploy.py <compose actually deployed>
 ```
 
+The default stage of the script still requires `brain-private` and `brain-public`. On a layout with only `brain-gateway`, two failures are expected: `missing service: brain-private` and `missing service: brain-public`. The script then exits with `1`. Any other `FAIL` is real. `--stage private-only` does not fit either: it requires `brain-private` and refuses the labels of the file routes.
+
 The check fails if `brain-gateway`:
 
 - publishes ports, runs without `--gateway` or with `--auth`;
@@ -83,17 +87,17 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 
 Start read-only. To validate writes:
 
-1. The data repository must already be owned by uid 10001, as for `brain-public` ([deploy-oauth.md](deploy-oauth.md#one-time-ownership-change-of-the-data-repository)).
+1. The data repository must already be owned by uid 10001 ([deploy-oauth.md](deploy-oauth.md#one-time-ownership-change-of-the-data-repository)).
 2. Add `--writable` to the `brain-gateway` command and drop `:ro` on `/data/records`.
 3. Grant `brain:<domain>:write` to the gateway client on the gateway side. A write scope needs the read scope of the same domain.
 
-Both services then write the same repository. The write lock is a file in its `.git` folder, so the two writers must share the same volume on the same host (ADR 021, section 5).
+In production `brain-gateway` is the only service that writes. If `brain-public` also runs, both write the same repository. The write lock is a file in its `.git` folder, so the two writers must share the same volume on the same host (ADR 021, section 5).
 
 ## 5. Attachments through the gateway
 
 Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-gateway.md)). This needs writes (section 4) first.
 
-1. **Pick the public host** of the file routes, `<BRAIN_FILES_HOST>`, and point its DNS at the reverse proxy. It is not the host of `brain-public`.
+1. **Pick the public host** of the file routes, `<BRAIN_FILES_HOST>`, and point its DNS at the reverse proxy. If `brain-public` also runs, use a different host.
 2. **Set `GATEWAY_UPLOADS_PEPPER`** in the deploy environment. Generate it once, on the server:
 
    ```
@@ -119,7 +123,7 @@ Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-
    - Never route `/mcp`. It stays internal, and the assertion check still guards it.
    - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only. A `/mcp` request with `<BRAIN_FILES_HOST>` gets 421.
    - If a deploy tool generates the proxy labels from a domain field, do not set a domain on `brain-gateway` there: the generated router would match every path. Run the check on the compose the tool actually deploys.
-5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>`.
+5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>` (section 2 says which failures are expected).
 6. **On the gateway side, add the three tools** with per-tool scopes, then restart the gateway:
 
    | Public name | Scope |
@@ -154,7 +158,7 @@ Stop `brain-gateway`:
 docker compose stop brain-gateway
 ```
 
-`brain-public` is untouched and keeps serving the connector it already serves, attachments included. Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
+This takes the Brain offline for every MCP client, because no other service runs in production. To bring a retired service back, follow [ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back). Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
 
 ## 8. The studies domain and attachments together (ADR 022 and ADR 023)
 
@@ -164,8 +168,8 @@ docker compose stop brain-gateway
 
 Do these steps before the gateway steps. The studies client must not exist before every Brain service runs the new image.
 
-- [ ] Rebuild the image from the merged `main` and recreate **all three** services: `brain-private`, `brain-public` and `brain-gateway`. They share the `records` volume, and an older image reports every file under `studies/` as an invalid record (ADR 012). Run the private eval on the server with the new image too. The new domain needs no migration.
-- [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included.
+- [ ] Rebuild the image from the merged `main` and recreate **every** Brain service that runs: `brain-gateway`, and `brain-private` and `brain-public` if you run them. They share the `records` volume, and an older image reports every file under `studies/` as an invalid record (ADR 012). Run the private eval on the server with the new image too. The new domain needs no migration.
+- [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if it runs and the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included.
 - [ ] Writes on `brain-gateway` (section 4): `--writable`, `/data/records` without `:ro`, data repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
 - [ ] Attachments on `brain-gateway` (section 5):
   - `GATEWAY_UPLOADS_PEPPER` in the deploy environment, passed as `BRAIN_UPLOADS_PEPPER`;
@@ -173,7 +177,7 @@ Do these steps before the gateway steps. The studies client must not exist befor
   - `FORWARDED_ALLOW_IPS` set to the proxy network subnet;
   - DNS for `<BRAIN_FILES_HOST>` and the proxy router for `/upload/` and `/download/` only, never `/mcp`;
   - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only.
-- [ ] Run `python scripts/check-deploy.py <compose actually deployed>`.
+- [ ] Run `python scripts/check-deploy.py <compose actually deployed>` (section 2 says which failures are expected).
 - [ ] Healthcheck: a `POST /mcp` without the header answers `401` (section 3). From outside, `https://<BRAIN_FILES_HOST>/mcp` answers 404 from the proxy.
 
 ### On the gateway (gateway owner)
@@ -203,5 +207,5 @@ Do these steps before the gateway steps. The studies client must not exist befor
 ### Rollback
 
 - Studies: remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
-- Attachments: section 7. Stopping `brain-gateway` also takes its file routes down; `brain-public` keeps serving originals.
+- Attachments: section 7. Stopping `brain-gateway` also takes its file routes down, and no other service in production serves originals.
 - Do not roll back the image once a studies note exists: an older image reports every file under `studies/` as an invalid record. Roll back by removing the client or stopping `brain-gateway`, not by downgrading the Brain.

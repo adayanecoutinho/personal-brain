@@ -1,6 +1,6 @@
 # 022. Attachments through the gateway
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 026](026-retire-brain-public-and-brain-private.md) (`brain-public` was retired on 2026-12-27)
 - **Date:** 2026-12-11
 - **Amends:** [ADR 021](021-gateway-backend-mode.md) (the gateway mode gets public file routes, and only those)
 - **Builds on:** [ADR 018](018-attachments.md) (upload and download links), [ADR 019](019-attach-to-existing-record.md) (`attach_to_entry`), [ADR 011](011-domains-and-scopes.md) (domains and scopes), [ADR 007](007-no-content-in-logs.md) (no content in logs)
@@ -11,7 +11,7 @@ ADR 021 put the Brain behind the MCP gateway as `brain-gateway`. That service ha
 
 So the one connector that reaches both backends cannot keep or open an original. Originals still need the old `brain-public` connector. `brain-public` cannot be retired while that is true.
 
-The tools themselves do not need a new design. A link is a URL with a one-time token (ADR 018). The phone opens it in a browser, outside the MCP session. So whoever serves the links needs a public HTTPS origin for two paths: `/upload/` and `/download/`. It does not need a public `/mcp`.
+The tools themselves do not need a new design. A link is a URL with a short-lived token (ADR 018). The phone opens it in a browser, outside the MCP session. So whoever serves the links needs a public HTTPS origin for two paths: `/upload/` and `/download/`. It does not need a public `/mcp`.
 
 ## Decision
 
@@ -36,7 +36,7 @@ The tools themselves do not need a new design. A link is a URL with a one-time t
   - A path that starts with `/upload/` or `/download/` goes to a separate app. That app holds the four file routes and nothing else.
   - Every other path goes through the ADR 021 identity check, as before. That includes `/mcp`, `/health`, `/upload` without the slash, and `/uploadx`.
 - **Default to the identity check.** A path the dispatcher does not know is guarded.
-- **The file routes are never behind the assertion.** Their one-time token is the credential, as in ADR 018. A request with or without `X-Gateway-Assertion` is treated the same there.
+- **The file routes are never behind the assertion.** The token in the URL is the credential, as in ADR 018. A request with or without `X-Gateway-Assertion` is treated the same there.
 - **The files app has no MCP route.** A path under `/upload/` or `/download/` that names `/mcp` gets 404 or 405 from the files app, never the MCP app. A raw `/upload/../mcp` stays in the files app too: the dispatcher reads the path as it arrives, and `{token}` never matches a `/`.
 - **The MCP app has no file route.** The file routes are not registered on the MCP server, so `/mcp` behaves exactly as in ADR 021.
 - **`BRAIN_MCP_ALLOWED_HOSTS` guards only `/mcp`.** It still lists only the internal host. A request for `/mcp` with the public files host gets 421 even with a valid assertion. The file routes answer on any host.

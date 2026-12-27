@@ -1,4 +1,4 @@
-"""One-time upload and download links for originals (docs/adr/018-attachments.md).
+"""One-time upload links and short-lived download links for originals (docs/adr/018-attachments.md).
 
 Link tokens have 32 random bytes and are stored only as an HMAC digest with
 TOKEN_PEPPER, like the OAuth tokens. Staged files live outside the data

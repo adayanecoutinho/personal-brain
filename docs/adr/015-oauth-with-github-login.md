@@ -1,6 +1,6 @@
 # 015. Remote access with OAuth 2.1 and GitHub login
 
-- **Status:** Accepted, amended by 016 and [ADR 021](021-gateway-backend-mode.md) (a second way in, behind the MCP gateway)
+- **Status:** Accepted, amended by 016, [ADR 021](021-gateway-backend-mode.md) (a second way in, behind the MCP gateway) and [ADR 026](026-retire-brain-public-and-brain-private.md) (`brain-public` and `brain-private` are out of production since 2026-12-27)
 - **Date:** 2026-11-27
 - **Amends:** [ADR 008](008-tunnel-before-oauth.md) (details the phase 3 exposure it announced), [ADR 011](011-domains-and-scopes.md) (scopes now come from the token)
 

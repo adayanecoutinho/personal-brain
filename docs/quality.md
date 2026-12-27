@@ -68,7 +68,11 @@ The threats and their mitigations are in [Architecture](../ARCHITECTURE.md#secur
 
 ## Operations
 
-A public availability check runs every 5 minutes, with an email alert. A failure test proved that the alert arrives. The restore was tested with the real data, as described above.
+An external monitor calls the public health endpoint of `mcp-gateway` every 5 minutes and sends an email when it does not answer. It runs outside the server, so it covers an outage of the whole server. It was tested on 23 December 2026 with an outage and a recovery, and both emails arrived.
+
+It calls only `mcp-gateway`, so it does not detect a stopped Brain behind it or a login problem. A second check, on the server, covered only `brain-public`. It was turned off with that service on 27 December 2026 ([ADR 026](adr/026-retire-brain-public-and-brain-private.md)).
+
+The restore was tested with the real data, as described above.
 
 ## Cost
 
@@ -89,13 +93,13 @@ The numbers come from [ADR 024](adr/024-hybrid-search-and-answer-evaluation.md#r
 - The similarity floor works in a narrow window, 0.846 to 0.850 on the fictional set. A new model needs a new calibration.
 - The evaluation sets are small, and the fictional one was written by the same project it tests. It is also easier than real use.
 - Single user, and one write at a time, by design.
-- Hybrid search is on only in the service behind the gateway. `brain-public` is keyword-only.
+- There is no second search path. If `mcp-gateway` or `brain-gateway` fails, the Brain cannot be searched from the phone or from the computer, and the monitor does not detect the second case.
 
 ## Not measured
 
 - Quality of the final answers written by a real assistant (level 2 of the answer evaluation has not been run).
 - End-to-end latency from the phone.
-- Uptime percentage. Availability is checked and the alert was tested, but no figure is published.
+- Uptime percentage. `mcp-gateway` is checked, `brain-gateway` is not, and no figure is published.
 - Behaviour under concurrent load or with thousands of records.
 - Monthly infrastructure cost.
 - Test coverage percentage.

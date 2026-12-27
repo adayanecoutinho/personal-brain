@@ -3,19 +3,27 @@
 Short, practical steps for the person who runs this service alone. Every section
 answers three questions: how you notice, what to check first, and what to do.
 
-Placeholders used below: `<public origin>` (the public HTTPS address),
-`<public service>` and `<private service>` (the two containers described in
-[deploy-oauth.md](deploy-oauth.md)), `<data repository>` (the Git repository
-that holds the records) and `<backup tool>` (the restic repository and its
-password, kept outside this repository). Nothing here holds a real address,
-identifier or secret.
+In production, MCP clients reach the Brain only through `mcp-gateway`, which calls
+`brain-gateway` ([deploy-gateway.md](deploy-gateway.md)). It is the only Brain
+service in production. `brain-public`, with its own OAuth login, and
+`brain-private`, without a login, are out of production since 2026-12-27
+([ADR 026](adr/026-retire-brain-public-and-brain-private.md)). Steps that
+apply only to `brain-public` say so.
 
-Two services can write records: `<public service>`, and `brain-gateway`
-([deploy-gateway.md](deploy-gateway.md)) when it runs with `--writable`. A lock
-file in the `.git` folder of the data repository makes them commit one at a time
+Placeholders used below: `<gateway health URL>` (the public health endpoint of
+`mcp-gateway`), `<data repository>` (the Git repository that holds the records) and
+`<backup tool>` (the restic repository and its password, kept outside this
+repository). `<public service>` and `<public origin>` are the container and the
+public HTTPS address of the mode with its own login
+([deploy-oauth.md](deploy-oauth.md)). Nothing here holds a real address, identifier
+or secret.
+
+One service can write records in production: `brain-gateway`, when it runs with
+`--writable`. A lock file in the `.git` folder of the data repository makes writers
+commit one at a time
 ([ADR 021](adr/021-gateway-backend-mode.md#5-transition-from-brain-public)).
-Below, "the writers" means every service that runs with `--writable`.
-`<private service>` never writes.
+Below, "the writers" means every service that runs with `--writable`, so also
+`<public service>` if it is ever brought back.
 
 Two rules apply to every section:
 
@@ -28,60 +36,68 @@ Two rules apply to every section:
 
 ## 1. The downtime alert fired
 
-**How you notice.** An uptime monitor sends an e-mail. It is a small timer on the
-host that, every 5 minutes, calls two public URLs through DNS and the reverse
-proxy (no shortcut to the container) and pings an external check:
+**How you notice.** You get an e-mail from the external monitor. It runs outside the
+host and calls `<gateway health URL>` every 5 minutes. It was tested on 2026-12-23
+with an outage and a recovery, and both e-mails arrived.
 
-- `GET /health` must return `200`;
-- `POST /mcp` with no token must return `401`. That proves both the app and its
-  authentication answer.
+**What it does not cover.** It calls only `mcp-gateway`, so it does not detect a
+stopped Brain behind it or a login problem. You notice those when the Brain tools
+fail in the client while `<gateway health URL>` still answers. For a login problem,
+go to [section 2](#2-login-stopped-working). For a stopped Brain, start at step 4
+below.
 
-If both pass it pings the check. If one fails it pings the check's `/fail` URL.
-The check expects a ping every 5 minutes and waits 10 more before it alerts, so
-two different alerts exist:
+The older uptime check, a timer on the host that called `<public service>`, was
+turned off together with that service.
 
-- **Failure signal received:** the host is alive and the timer ran, but an
-  endpoint answered the wrong code. Go to "Check first".
-- **No ping at all for 10+ minutes:** the host, the timer or its network is down.
-  Check the host first (can you log in, is it up, is the timer enabled), then
-  continue below.
-
-**Check first.** From a machine outside the host, read only the status codes:
+**Check first.** From a machine outside the host, read only the status code:
 
 ```
-curl -s -o /dev/null -w '%{http_code}\n' https://<public origin>/health
-curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{}' https://<public origin>/mcp
+curl -s -o /dev/null -w '%{http_code}\n' <gateway health URL>
 ```
 
-| `/health` | `/mcp` without token | Likely cause |
-|---|---|---|
-| timeout or TLS error | same | DNS, certificate or reverse proxy down, or the host is unreachable |
-| `502`, `503` or `404` from the proxy | same | the container is stopped or unhealthy, or the proxy lost the route |
-| `200` | `401` | the service is fine; the monitor itself failed (see the monitor steps below) |
-| `200` | anything else, above all `200` | **stop here.** Authentication is not enforced. Do not leave the route open; check that `<public service>` runs with `--auth` (see [deploy-oauth.md](deploy-oauth.md)) |
+| Answer | Likely cause |
+|---|---|
+| timeout or TLS error | DNS, certificate or reverse proxy down, or the host is unreachable |
+| `502`, `503` or `404` from the proxy | `mcp-gateway` is stopped or unhealthy, or the proxy lost the route |
+| `200` | `mcp-gateway` answers now. If the Brain tools still fail, go to step 4 |
 
 **Steps.**
 
-1. Container state: `docker ps --filter name=<public service>` and
+1. Host: can you log in, and is it up? Then confirm that the reverse proxy container
+   is running and that the route of `mcp-gateway` still exists.
+2. TLS: `curl -vI <gateway health URL> 2>&1 | grep -i -E 'expire|issuer|subject'`.
+   An expired or missing certificate is a proxy or ACME problem, not an app one.
+   DNS: `dig +short` on the host name of `<gateway health URL>` must return the
+   server address you keep in your private notes.
+3. `mcp-gateway` itself: check its container state and logs. It is a
+   [separate project](https://github.com/adayanecoutinho/mcp-gateway).
+4. `brain-gateway`: `docker ps --filter name=brain-gateway` and
    `docker inspect -f '{{.State.Health.Status}}' <container>`. A container that
    restarts in a loop usually shows why in `docker logs --tail 50 <container>`.
    The logs hold events only, never content.
-2. If the container is unhealthy after a publication, roll back
+5. From the internal network, a `POST /mcp` to `brain-gateway` without the assertion
+   must answer `401` ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)). A `200`
+   means the identity check is not running: **stop the service at once.**
+6. If a container is unhealthy after a publication, roll back
    ([section 3](#3-rolling-back-a-publication)) instead of restarting in a loop.
-3. Reverse proxy and route: confirm the proxy container is running and that the
-   route label of `<public service>` still exists. `<private service>` must have
-   no route at all.
-4. TLS: `curl -vI https://<public origin>/health 2>&1 | grep -i -E 'expire|issuer|subject'`.
-   An expired or missing certificate is a proxy or ACME problem, not an app one.
-5. DNS: `dig +short <public origin>` must return the server address you keep in
-   your private notes.
-6. The monitor itself: `systemctl status <monitor timer>` and its journal. A line
-   per run holds only the two HTTP codes and the result. A wrong code in the line
-   is real; `ping=delivery-failed` means the external check could not be reached.
-7. After the fix, wait for the next run (at most 5 minutes) or start the monitor
-   service once by hand. The external check goes back to "up" after one success.
+7. After the fix, wait for the next call of the monitor (at most 5 minutes). It
+   sends an e-mail when `mcp-gateway` answers again.
+
+While `mcp-gateway` or `brain-gateway` is down, there is no other way to search the
+Brain, from the phone or from the computer. If the server is up, the read-only SFTP view
+of the data repository still lets you read the files. It does not depend on either
+service. Bringing a retired service back is described in
+[ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back).
 
 ## 2. Login stopped working
+
+**In production, `mcp-gateway` does the login.** If the connector asks you to sign in
+again or shows an error during sign-in, look at the logs and the documentation of
+[that project](https://github.com/adayanecoutinho/mcp-gateway). If sign-in works and
+only the Brain tools fail, go to [section 1](#1-the-downtime-alert-fired), step 4.
+
+**The rest of this section applies only to `<public service>`,** the mode with its own
+login, which is not in production. Use it if you run that mode.
 
 **How you notice.** The Claude connector asks you to sign in again, the browser
 shows an error on `/authorize` or on the callback, or the connector shows the
@@ -92,8 +108,10 @@ event names (no names, no tokens, no content): `auth.login.denied`,
 
 **Check first.**
 
-1. `/health` is `200` and `POST /mcp` without a token is `401` (section 1). If not,
-   fix that before anything else.
+1. `https://<public origin>/health` answers `200`, and a `POST` to
+   `https://<public origin>/mcp` without a token answers `401`. If not, fix that
+   before anything else. A `200` on `/mcp` means authentication is not enforced: do
+   not leave the route open, and check that the service runs with `--auth`.
 2. `docker logs --tail 100 <public service>` and look only at the auth event
    names above:
    - `auth.login.denied`: the GitHub account is not the allowed one;
@@ -105,8 +123,10 @@ event names (no names, no tokens, no content): `auth.login.denied`,
 
 1. **GitHub OAuth App.** It must still exist, with the callback
    `https://<public origin>/oauth/github/callback`, and the client secret in the
-   container environment must be the current one. `ALLOWED_GITHUB_USER_ID` is the
-   numeric user id, not the login name.
+   container environment must be the current one. The callback of `brain-public` was
+   removed on 2026-12-27, so sign-in fails there until it is added again
+   ([ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back)).
+   `ALLOWED_GITHUB_USER_ID` is the numeric user id, not the login name.
 2. **The `/data/auth` volume.** If the process cannot write `auth.db`, check the
    owner of `/data/auth` first: it must be uid 10001 with mode 700. A volume that
    already existed with another owner, a bind mount, or a volume created by an
@@ -140,8 +160,9 @@ event names (no names, no tokens, no content): `auth.login.denied`,
 
 ## 3. Rolling back a publication
 
-**How you notice.** After a publication, a container is unhealthy, `/health` is
-not `200`, `POST /mcp` without a token is not `401`, or a tool behaves wrongly.
+**How you notice.** After a publication, a container is unhealthy, `POST /mcp` to
+`brain-gateway` without the assertion is not `401` (from the internal network,
+[deploy-gateway.md](deploy-gateway.md#3-healthcheck)), or a tool behaves wrongly.
 
 **Check first.** Whether the data repository changed. A rollback replaces code;
 it never touches records. Read the head as the service user, without taking
@@ -160,32 +181,36 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    `brain-gateway` included.
 3. Write down the data repository `HEAD` (command above).
 4. Do it outside the backup windows.
-5. If the new version changes `auth.db` or `uploads.db`, read its ADR for
-   downgrade notes and keep a copy of the `/data/auth` volume first.
+5. If the new version changes `uploads.db`, read its ADR for downgrade notes first.
+   The same goes for `auth.db` if you run `<public service>`; keep a copy of its
+   `/data/auth` volume.
 
 **Steps.**
 
 1. Redeploy the saved image tag or commit, or start the saved compose file, for
    the service that broke. Roll back one service at a time.
-2. Do not delete volumes. The data repository, `/data/auth` and `/data/uploads`
-   stay as they are.
+2. Do not delete volumes. The data repository and `/data/uploads` stay as they are.
+   So do the volumes kept from `brain-public` and `brain-private`. Going back to
+   `brain-public` needs its `/data/auth`.
 3. Checks after the rollback:
-   - `/health` is `200` and `POST /mcp` without a token is `401`;
+   - `POST /mcp` to `brain-gateway` without the assertion is `401`, from the internal
+     network;
    - every container reports `healthy`;
-   - `python scripts/check-deploy.py <compose actually deployed>` passes (use
-     `--stage private-only` while the route is meant to stay closed);
-   - `docker inspect` on `<private service>` shows `"RW": false` for
-     `/data/records`;
+   - `python scripts/check-deploy.py <compose actually deployed>` reports nothing
+     worse than `missing service: brain-private` and `missing service: brain-public`.
+     The script still requires both, so these two failures are expected on a layout
+     with only `brain-gateway`. Any other `FAIL` is real;
    - the data repository `HEAD` equals the one written down before, or is a
      descendant of it (`git merge-base --is-ancestor <written down> HEAD`) when a
      writer committed in the meantime. Anything else is a failure;
-   - the uptime check is back to "up" within 5 minutes.
+   - `<gateway health URL>` answers `200`, and a Brain search works from the client.
+     The external monitor alone does not prove that `brain-gateway` is up.
 
 ### Rolling back the gateway backend
 
 `brain-gateway` ([ADR 021](adr/021-gateway-backend-mode.md),
 [deploy-gateway.md](deploy-gateway.md)) is the Brain behind the MCP gateway. Its
-`/mcp` has no public route, so the checks above do not reach it. With `--uploads`
+`/mcp` has no public route, so it is checked from the internal network. With `--uploads`
 ([ADR 022](adr/022-attachments-through-the-gateway.md)) only its file routes,
 `/upload/` and `/download/`, are public. Stopping it also cuts every open upload
 and download link of this service at once.
@@ -195,9 +220,12 @@ and download link of this service at once.
   internal network, does not answer `401`. A `200` there means the identity check
   is not running: stop the service at once.
 - **Steps.** Stop it with `docker compose stop brain-gateway`, then remove or
-  disable the Brain backend on the gateway side. `brain-public` is untouched and
-  keeps serving its connector. Do not delete volumes; commits written through the
-  gateway stay in the data repository.
+  disable the Brain backend on the gateway side. This takes the Brain offline for
+  every MCP client, because no other service serves them. If the problem came with a
+  publication, prefer the previous image or compose file (steps above). To bring a
+  retired service back, see
+  [ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back). Do not
+  delete volumes; commits written through the gateway stay in the data repository.
 
 ### Turning hybrid search off
 
@@ -209,7 +237,7 @@ The model makes it use about 850 MB of memory, against about 79 MB without it.
   unhealthy after a deploy, or search through the gateway returns loose matches
   that keyword search would not.
 - **Steps.** Change the flag in the service's command to `--semantic off` and
-  recreate only `brain-gateway`. The other services are untouched. Search goes back
+  recreate `brain-gateway`. Search goes back
   to keyword-only and results no longer carry `match`.
 - **Afterwards.** `embeddings.db` in the index volume is no longer used. It is
   derived data: leave it, or delete it. Nothing in the records changes.
@@ -271,14 +299,15 @@ repository stops at the snapshot. Every record written in production after it
 exists only in the damaged folder. Recover those commits from that folder (step
 6) before any service writes again.
 
-1. Stop all the writers: `<public service>`, and `brain-gateway` when it runs
-   with `--writable`. Stopping only one leaves the other committing. The write
-   lock does not protect a restore: it lives inside the `.git` folder that is
-   being replaced, and the commands below do not take it. Confirm with
+1. Stop all the writers: `brain-gateway` when it runs with `--writable`, and
+   `<public service>` if it was brought back. A writer left running keeps
+   committing. The write lock does not protect a restore: it lives inside the
+   `.git` folder that is being replaced, and the commands below do not take it.
+   Confirm with
    `docker ps` that they are stopped before step 2, and keep them stopped until
    step 8. Stopping `brain-gateway` also cuts its open upload and download links.
-   `<private service>`, and a `brain-gateway` without `--writable`, mount the
-   repository read-only and can stay up until step 8.
+   A `brain-gateway` without `--writable` mounts the repository read-only and can
+   stay up until step 8.
 2. Move the damaged folder aside to `<moved-aside folder>`. Do not delete it
    until step 6 is checked: it holds the only copy of the commits made after the
    snapshot. If it still reads, write down its `HEAD` as `<old HEAD>`, as the
@@ -330,17 +359,14 @@ exists only in the damaged folder. Recover those commits from that folder (step
    the recovered ones.
 8. Only when the checks in steps 5 to 7 pass, bring the services back,
    read-only ones first:
-   - Restart `<private service>`, and `brain-gateway` if it runs without
-     `--writable`. If the mount of the data repository is a folder on the host,
-     a service that stayed up may still follow the folder that was moved aside; a
-     restart is harmless for a read-only service. The index is rebuilt on start.
-     Wait until they are `healthy`.
+   - Restart every service that runs without `--writable`. If the mount of the data
+     repository is a folder on the host, a service that stayed up may still follow
+     the folder that was moved aside; a restart is harmless for a read-only service.
+     The index is rebuilt on start. Wait until they are `healthy`.
    - Start the writers stopped in step 1.
-   - Check `/health` and `POST /mcp` without a token (`401`) on
-     `<public service>`, `POST /mcp` without the assertion (`401`) on
-     `brain-gateway` from the internal network
-     ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)), and that every
-     service is `healthy`.
+   - Check `POST /mcp` without the assertion (`401`) on `brain-gateway` from the
+     internal network ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)), and
+     that every service is `healthy`.
 9. The data repository has no remote and never goes to GitHub
    ([ADR 009](adr/009-public-code-private-data.md)). The backup is its only
    second copy; take a fresh backup after the restore.
@@ -351,11 +377,6 @@ exists only in the damaged folder. Recover those commits from that folder (step
   index and leave files owned by root, which the service (uid 10001) can then no
   longer write. Use `GIT_OPTIONAL_LOCKS=0`, or run as the service user. Check with
   `find <data repository> -not -user 10001`, which must print nothing.
-- **Re-creating the File Storage in Coolify can reset the mount mode.** Doing it
-  through the interface for the mount of the data repository on `<private service>`
-  puts it back to read-write. After any change to that service's storage, run
-  `docker inspect` and confirm `/data/records` shows `"RW": false`. A file created
-  there must fail with "Read-only file system".
 - **Do not publish during backup windows.** A publication restarts containers and
   can collide with the backup's own checks of the services.
 - **The index rebuilds by itself.** It is rebuilt when the service starts and you

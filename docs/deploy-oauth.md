@@ -2,15 +2,24 @@
 
 For day-to-day operation (alerts, login problems, rollback, restore) see the [runbook](runbook.md).
 
+**This mode is not in production.** `brain-public`, the service described here, was
+retired on 2026-12-27, and so was `brain-private`, the service without a login. MCP
+clients now reach the Brain only through the MCP gateway
+([ADR 026](adr/026-retire-brain-public-and-brain-private.md), [deploy-gateway.md](deploy-gateway.md)).
+The code is still in the repository, so this guide stays for anyone who wants to run
+the Brain with its own OAuth login. Section 5 also describes writes, links, checklists
+and the ownership of the data repository. Those parts apply to `brain-gateway` too,
+except the commands that use `auth.db`.
+
 This document lists the steps that only the owner of the data can take.
 The code in this repository does not create a GitHub OAuth App, change DNS,
 open a proxy route, or write secrets.
 
-The deployment layout is in `docker-compose.example.yml`: two containers
-from the same image. `brain-private` is unchanged (no auth, no proxy labels,
-reached through the SSH tunnel). `brain-public` runs with `--auth` and is
-the only service with proxy labels. `scripts/check-deploy.py` verifies that
-split. Use `--stage private-only` while the public service is deployed without
+The layout of this mode is in `docker-compose.example.yml`: two containers
+from the same image, next to the optional `brain-gateway`. `brain-private` has
+no login and no proxy labels ([below](#the-service-without-a-login)).
+`brain-public` runs with `--auth` and has proxy labels.
+`scripts/check-deploy.py` verifies that split. Use `--stage private-only` while the public service is deployed without
 proxy labels (no Brain service may have any), and the default `--stage public`
 once the route is meant to open:
 
@@ -21,12 +30,40 @@ python scripts/check-deploy.py --stage private-only docker-compose.example.yml
 (The example file itself has labels on `brain-public`, so it passes only in the
 `public` stage; check the compose you actually deploy.)
 
+### The service without a login
+
+`brain-private` runs `serve` without `--auth` or `--gateway`, so it trusts every
+caller that can reach it. It is not in production. The mode is for local use. If
+you run it on a server, never give it a public route: reach it only from inside
+the server or through an SSH tunnel.
+
+- **Give it the same image as the other Brain services.** With an older image, one
+  record in a newer format makes the whole index rebuild fail, and the service keeps
+  serving its previous index, without recent records.
+- **Check its last start.** The log must show `indexed`, and not
+  `SERVING_PREVIOUS_INDEX`.
+- **Check that it can read the head of the data repository.** If `git` fails inside
+  the container, new commits are not picked up until a restart, and nothing in the log
+  says so. This must print the same commit as the repository on the host:
+
+  ```
+  docker exec -e GIT_OPTIONAL_LOCKS=0 -e GIT_CONFIG_NOSYSTEM=1 \
+    -e GIT_CONFIG_GLOBAL=/dev/null <container> git -C /data/records rev-parse HEAD
+  ```
+- **Keep its records mount read-only.** Re-creating the File Storage in Coolify can
+  put it back to read-write. After any change to its storage, `docker inspect` must
+  show `"RW": false` for `/data/records`.
+
 ## 1. GitHub OAuth App
 
 Create a GitHub OAuth App with **no scopes** beyond the public profile.
 
 - Homepage URL: the public origin you will use, for example `https://brain.example.invalid`.
 - Authorization callback URL: `https://<your-subdomain>/oauth/github/callback`.
+
+The callback of the former `brain-public` was removed from its App on 2026-12-27.
+To bring that service back, add the callback to the same App again and keep the one
+that `mcp-gateway` uses ([ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back)).
 
 Copy the client id and the client secret into the server environment. They
 must never be committed.
@@ -87,7 +124,7 @@ If the process cannot write `auth.db`, check the owner of `/data/auth` first.
 
 The same applies to `/data/uploads` (originals waiting for `add_entry`, ADR 018):
 the image creates it with owner 10001 and mode 700, and a new named volume
-inherits that. Mount it only on `brain-public`.
+inherits that. Mount this volume only on `brain-public`; `brain-gateway` has its own.
 
 ## 4. Create the Claude client
 
@@ -106,8 +143,9 @@ secret.
 
 ## 5. Writes from chat (ADR 017, ADR 018, ADR 019, ADR 020)
 
-Only `brain-public` writes, and `brain-gateway` when it runs with `--writable`
-([deploy-gateway.md](deploy-gateway.md)). `brain-public` runs with `--writable --uploads /data/uploads`,
+In this mode `brain-public` writes, and so does `brain-gateway` when it runs with
+`--writable` ([deploy-gateway.md](deploy-gateway.md)). In production only
+`brain-gateway` does. `brain-public` runs with `--writable --uploads /data/uploads`,
 mounts the data repository read-write at `/data/records`, and gets the
 `/data/uploads` volume. `brain-private` keeps the repository `:ro`, without
 `--writable` and without `/data/uploads`. `scripts/check-deploy.py` fails if
@@ -119,8 +157,6 @@ Every refusal listed under "Errors" below reaches the client as an MCP execution
 tool result has `isError: true` and its text is the same `{"error": "<code>"}` JSON as before.
 The codes did not change. The MCP gateway in front of `brain-gateway` returns the backend's
 result as it is, so `isError` reaches its clients too.
-
-Operations note: re-creating the Coolify File Storage for /data/records on the private service can put the mount back to read-write. The check is in the [runbook](runbook.md#5-lessons-learned).
 
 ### One-time ownership change of the data repository
 
@@ -145,8 +181,8 @@ ownership` from its own `git`. Do not silence that with a global
 
 The server ignores global and system git configuration and hooks. It commits
 with the author `Personal Brain <brain@localhost>` and the message
-`add <id>` or `confirm <id>`. Both services re-read `HEAD` at most every 30
-seconds, so commits from Obsidian or from the other service show up without a
+`add <id>` or `confirm <id>`. Each running service re-reads `HEAD` at most every 30
+seconds, so commits from Obsidian or from another service show up without a
 restart.
 
 ### Granting the write scopes

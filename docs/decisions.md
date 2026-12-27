@@ -36,15 +36,15 @@ Five decisions shaped the system. Each one links to its architecture decision re
 - **Trade-off.** Service memory went from about 79 MB to about 850 MB.
 - **Consequence.** On the fictional set, Portuguese paraphrases went from 0/8 to 8/8. English went from 0/3 to 1/3, below the 2/3 target, and the owner turned it on knowing that gap. Lowering the similarity floor to 0.82 would have broken at least four required cases whose right answer is "nothing found".
 
-## 4. The service issues its own tokens; GitHub only proves identity
+## 4. Own tokens, with GitHub only as proof of identity
 
-[ADR 015](adr/015-oauth-with-github-login.md), [ADR 021](adr/021-gateway-backend-mode.md)
+[ADR 015](adr/015-oauth-with-github-login.md), [ADR 021](adr/021-gateway-backend-mode.md), [ADR 026](adr/026-retire-brain-public-and-brain-private.md)
 
 - **Context.** The phone app needs a remote server with OAuth. A mistake would expose health records.
 - **Decision.** An embedded OAuth 2.1 authorization server with PKCE, tokens bound to the resource, one scope per domain and action, and pre-registered clients only. GitHub login confirms a single numeric account id.
 - **Alternatives.** GitHub as the authorization server: its tokens are not bound to this service and its scopes do not describe these domains. A managed provider: puts a third party in the trust path. Open client registration: lets anyone create clients on a public route.
 - **Trade-off.** The project owns security-sensitive code that a provider would otherwise maintain.
-- **Consequence.** Access can be narrowed by domain and revoked. Before this existed, the service was reachable only through an SSH tunnel ([ADR 008](adr/008-tunnel-before-oauth.md)). The main path today goes through [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), which runs the same login design and signs a short identity assertion for each call. This service checks the assertion and the scopes again and never receives the client's token.
+- **Consequence.** Access can be narrowed by domain and revoked. Before this existed, the service was reachable only through an SSH tunnel ([ADR 008](adr/008-tunnel-before-oauth.md)). Since 27 December 2026 the authorization server inside this service is not in production. The only public MCP entry is [mcp-gateway](https://github.com/adayanecoutinho/mcp-gateway), which runs the same login design and signs a short identity assertion for each call. This service checks the assertion and the scopes again and never receives the client's token.
 
 ## 5. The model fills fields; the server builds the file
 
@@ -60,7 +60,7 @@ Five decisions shaped the system. Each one links to its architecture decision re
 
 | Decision | Why | ADR |
 |---|---|---|
-| Services with different powers, from one image | The private service has no write path at all. Only `brain-public` and `brain-gateway`, when they run with `--writable`, have one to review | [015](adr/015-oauth-with-github-login.md), [017](adr/017-writes-from-chat.md), [021](adr/021-gateway-backend-mode.md) |
+| One image, with its powers chosen at start | Login mode, writes and file links are start options. Without `--writable`, no write tool is offered. In production only `brain-gateway` runs, with writes on | [015](adr/015-oauth-with-github-login.md), [017](adr/017-writes-from-chat.md), [021](adr/021-gateway-backend-mode.md), [026](adr/026-retire-brain-public-and-brain-private.md) |
 | Invalid records degrade gracefully | One broken file is reported as an error code, and the previous index keeps serving the whole history | [012](adr/012-invalid-records-degrade-gracefully.md) |
 | Byte-preserving edits, with the server checking its own diff before each commit | A tool that appends or ticks a checkbox can never reformat or rewrite what I wrote | [019](adr/019-attach-to-existing-record.md), [020](adr/020-tracking-what-was-done.md) |
 

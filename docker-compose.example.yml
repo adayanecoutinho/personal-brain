@@ -7,7 +7,7 @@
 # the internal network and every MCP request needs the gateway's signed assertion. With
 # --uploads (ADR 022) it also serves the file routes; its only proxy rule covers /upload/ and
 # /download/, never /mcp. No ports.
-# brain-public stays as it is and is the rollback until gateway writes are validated.
+# brain-private (no login) and brain-public (its own OAuth login) do not run in production (ADR 026).
 
 services:
   brain-private:

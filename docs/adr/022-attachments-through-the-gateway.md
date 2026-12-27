@@ -1,6 +1,6 @@
 # 022. Attachments through the gateway
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 026](026-retire-brain-public-and-brain-private.md) (`brain-public` was retired on 2026-12-27)
 - **Date:** 2026-12-11
 - **Amends:** [ADR 021](021-gateway-backend-mode.md) (the gateway mode gets public file routes, and only those)
 - **Builds on:** [ADR 018](018-attachments.md) (upload and download links), [ADR 019](019-attach-to-existing-record.md) (`attach_to_entry`), [ADR 011](011-domains-and-scopes.md) (domains and scopes), [ADR 007](007-no-content-in-logs.md) (no content in logs)

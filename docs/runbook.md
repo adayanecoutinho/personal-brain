@@ -196,10 +196,8 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    - `POST /mcp` to `brain-gateway` without the assertion is `401`, from the internal
      network;
    - every container reports `healthy`;
-   - `python scripts/check-deploy.py <compose actually deployed>` reports nothing
-     worse than `missing service: brain-private` and `missing service: brain-public`.
-     The script still requires both, so these two failures are expected on a layout
-     with only `brain-gateway`. Any other `FAIL` is real;
+   - `python scripts/check-deploy.py <compose actually deployed>` passes. If
+     `brain-public` runs too, add `--stage public`;
    - the data repository `HEAD` equals the one written down before, or is a
      descendant of it (`git merge-base --is-ancestor <written down> HEAD`) when a
      writer committed in the meantime. Anything else is a failure;

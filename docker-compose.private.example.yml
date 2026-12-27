@@ -1,0 +1,34 @@
+# Example only. Values are fictional. Do not apply this file as-is.
+# The mode without a login (docs/deploy-oauth.md, "The service without a login"). Not in
+# production (ADR 026). brain-private trusts every caller that can reach it: no proxy labels,
+# records read-only, and if you publish a port, bind it to a loopback address.
+# Check it with: python scripts/check-deploy.py --stage private-only docker-compose.private.example.yml
+# This is another layout, not an add-on. Do not start it next to docker-compose.example.yml:
+# in the same project, --remove-orphans would remove brain-gateway; in another project,
+# `records` would be another volume. To run both services, add this one to the compose
+# file you deploy.
+
+services:
+  brain-private:
+    image: personal-brain:local
+    command:
+      - personal-brain
+      - serve
+      - --transport
+      - http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --records
+      - /data/records
+      - --db
+      - /data/index/index.db
+    volumes:
+      - records:/data/records:ro
+      - index-private:/data/index
+    restart: unless-stopped
+
+volumes:
+  records:
+  index-private:

@@ -651,27 +651,16 @@ def test_auth_refuses_to_start_when_settings_are_missing(tmp_path, db):
 
 
 def test_check_deploy_script_catches_proxy_labels_on_private_service(tmp_path):
-    root = Path(__file__).resolve().parent.parent
-    script = root / "scripts" / "check-deploy.py"
-    spec = importlib.util.spec_from_file_location("check_deploy", script)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    sys.modules["check_deploy"] = module
-    spec.loader.exec_module(module)
+    _, module = _load_check_deploy()
+    compose = _all_examples()
+    good, bad = tmp_path / "good.yml", tmp_path / "bad.yml"
+    good.write_text(yaml.safe_dump(compose), encoding="utf-8")
+    assert module.main(["--stage", "public", str(good)]) == 0
 
-    example = root / "docker-compose.example.yml"
-    assert module.main([str(example)]) == 0
-
-    bad = tmp_path / "bad.yml"
-    text = example.read_text(encoding="utf-8")
     # Give the private service a Traefik label.
-    text = text.replace(
-        "    restart: unless-stopped\n\n  brain-public:",
-        "    labels:\n      - traefik.enable=true\n    restart: unless-stopped\n\n  brain-public:",
-        1,
-    )
-    bad.write_text(text, encoding="utf-8")
-    assert module.main([str(bad)]) == 1
+    compose["services"]["brain-private"]["labels"] = ["traefik.enable=true"]
+    bad.write_text(yaml.safe_dump(compose), encoding="utf-8")
+    assert module.main(["--stage", "public", str(bad)]) == 1
 
 
 def _load_check_deploy():
@@ -684,11 +673,20 @@ def _load_check_deploy():
     return root, module
 
 
-def _compose_without_labels(tmp_path):
-    root, _ = _load_check_deploy()
-    import yaml
+def _all_examples():
+    """The three example files as one layout: every service, volume and network."""
+    root = Path(__file__).resolve().parent.parent
+    merged = {"services": {}, "volumes": {}, "networks": {}}
+    for name in ("docker-compose.private.example.yml", "docker-compose.oauth.example.yml",
+                 "docker-compose.example.yml"):
+        compose = yaml.safe_load((root / name).read_text(encoding="utf-8"))
+        for section, items in merged.items():
+            items.update(compose.get(section) or {})
+    return merged
 
-    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
+
+def _compose_without_labels(tmp_path):
+    compose = _all_examples()
     for service in compose["services"].values():
         service.pop("labels", None)  # brain-public's and brain-gateway's file route (ADR 022)
     gateway = compose["services"]["brain-gateway"]
@@ -706,18 +704,18 @@ def test_check_deploy_private_only_accepts_compose_without_labels(tmp_path):
     _, module = _load_check_deploy()
     path = _compose_without_labels(tmp_path)
     assert module.main(["--stage", "private-only", str(path)]) == 0
-    # The same file fails the default (public) stage: brain-public needs labels.
+    # The same file fails the default stage, which refuses brain-public, and the public
+    # stage: brain-public needs labels.
     assert module.main([str(path)]) == 1
     assert module.main(["--stage", "public", str(path)]) == 1
 
 
 def test_check_deploy_private_only_rejects_labels(tmp_path):
-    root, module = _load_check_deploy()
-    example = root / "docker-compose.example.yml"
+    _, module = _load_check_deploy()
+    example = tmp_path / "all.yml"
+    example.write_text(yaml.safe_dump(_all_examples()), encoding="utf-8")
     assert module.main(["--stage", "private-only", str(example)]) == 1
-    errors = module.check(
-        yaml.safe_load(example.read_text(encoding="utf-8")), "private-only"
-    )
+    errors = module.check(_all_examples(), "private-only")
     assert any("brain-public" in e for e in errors)
 
     bad = tmp_path / "private-labels.yml"
@@ -727,11 +725,15 @@ def test_check_deploy_private_only_rejects_labels(tmp_path):
     assert module.main(["--stage", "private-only", str(bad)]) == 1
 
 
-def test_check_deploy_public_stage_is_the_default_and_unchanged():
+def test_check_deploy_gateway_stage_is_the_default_and_public_still_accepts_every_service(tmp_path):
     root, module = _load_check_deploy()
     example = root / "docker-compose.example.yml"
     assert module.main([str(example)]) == 0
-    assert module.main(["--stage", "public", str(example)]) == 0
+    assert module.main(["--stage", "gateway", str(example)]) == 0
+    every = tmp_path / "all.yml"
+    every.write_text(yaml.safe_dump(_all_examples()), encoding="utf-8")
+    assert module.main(["--stage", "public", str(every)]) == 0
+    assert module.main([str(every)]) == 1  # brain-public is not in the default layout
 
 
 def test_check_deploy_rejects_unknown_stage(tmp_path):
@@ -741,23 +743,24 @@ def test_check_deploy_rejects_unknown_stage(tmp_path):
 
 
 def test_example_compose_requires_forwarded_allow_ips_without_a_default():
-    root, module = _load_check_deploy()
-    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
-    value = compose["services"]["brain-public"]["environment"]["FORWARDED_ALLOW_IPS"]
-    assert value.startswith("${PROXY_SUBNET:?")  # compose refuses to start without it
-    assert module.warnings(compose) == []
+    _, module = _load_check_deploy()
+    compose = _all_examples()
+    for name in ("brain-public", "brain-gateway"):
+        value = compose["services"][name]["environment"]["FORWARDED_ALLOW_IPS"]
+        assert value.startswith("${PROXY_SUBNET:?")  # compose refuses to start without it
+    assert module.warnings(compose, "public") == []
 
 
 def test_check_deploy_warns_when_forwarded_allow_ips_is_missing(tmp_path, capsys):
     root, module = _load_check_deploy()
-    text = (root / "docker-compose.example.yml").read_text(encoding="utf-8")
+    text = (root / "docker-compose.oauth.example.yml").read_text(encoding="utf-8")
     lines = [line for line in text.splitlines(keepends=True) if "FORWARDED_ALLOW_IPS:" not in line]
     path = tmp_path / "no-forwarded.yml"
     path.write_text("".join(lines), encoding="utf-8")
-    assert module.main([str(path)]) == 0  # a warning, not a failure
+    assert module.main(["--stage", "public", str(path)]) == 0  # a warning, not a failure
     assert "WARN: brain-public does not set FORWARDED_ALLOW_IPS" in capsys.readouterr().err
     listed = {"services": {"brain-public": {"environment": ["FORWARDED_ALLOW_IPS=192.0.2.0/24"]}}}
-    assert module.warnings(listed) == []
+    assert module.warnings(listed, "public") == []
     assert module.warnings(listed, "private-only") == []
 
 

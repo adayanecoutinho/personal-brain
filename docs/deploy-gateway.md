@@ -32,11 +32,11 @@ python -c "import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_by
 
 Placeholders are in [.env.example](../.env.example). Never commit a real value.
 
-The service does not start without a valid key. The message names the variable and never prints the value. The example compose file passes an empty value when `GATEWAY_KEY_BRAIN` is unset, so `brain-gateway` refuses to start while the other services still start.
+The service does not start without a valid key. The message names the variable and never prints the value. The example compose file passes an empty value when `GATEWAY_KEY_BRAIN` is unset, so `brain-gateway` refuses to start.
 
 ## 2. Compose service
 
-The layout is in `docker-compose.example.yml`, service `brain-gateway`:
+The layout is in `docker-compose.example.yml`, where `brain-gateway` is the only service:
 
 - `--gateway`, never with `--auth` (the service refuses to start with it);
 - the `mcp-internal` network, declared `external: true` with `name: ${MCP_INTERNAL_NETWORK}`, and, only with attachments, the network shared with the proxy;
@@ -52,17 +52,26 @@ Check the compose you actually deploy:
 python scripts/check-deploy.py <compose actually deployed>
 ```
 
-The default stage of the script still requires `brain-private` and `brain-public`. On a layout with only `brain-gateway`, two failures are expected: `missing service: brain-private` and `missing service: brain-public`. The script then exits with `1`. Any other `FAIL` is real. `--stage private-only` does not fit either: it requires `brain-private` and refuses the labels of the file routes.
+The default stage, `gateway`, is this layout. It fails without `brain-gateway`, with `brain-public` or any other Brain service that runs `--auth`, and with proxy labels on another `brain-*` service. If you also run one of the other two modes, see [below](#running-another-mode-next-to-it).
 
 The check fails if `brain-gateway`:
 
-- publishes ports, runs without `--gateway` or with `--auth`;
+- publishes ports, shares a network namespace (`network_mode: host`, `service:...` or `container:...`), runs without `--gateway` or with `--auth`;
+- runs its command through a shell, or takes an option from a variable ([how to fix it](deploy-oauth.md#the-command-of-a-brain-service));
 - mounts the records read-write without `--writable`;
 - runs `--uploads` without `--writable`, or `--uploads` and `--public-url` one without the other;
 - has proxy labels without `--uploads`;
+- mounts at `/data/uploads` the same volume as `brain-public`;
 - with `--uploads`, has a router rule that covers anything but `PathPrefix(`/upload/`)` and `PathPrefix(`/download/`)` (optionally after `Host(...) &&`), names `/mcp`, names a router without a rule (Traefik's default rule covers every path), rewrites the path with a middleware, or uses a TCP, UDP or non-Traefik proxy label.
 
 It warns when `brain-gateway` runs `--uploads` without `FORWARDED_ALLOW_IPS`.
+
+### Running another mode next to it
+
+Add the service to the compose file you deploy. Do not start `docker-compose.oauth.example.yml` or `docker-compose.private.example.yml` next to this one: in the same project, `--remove-orphans` would remove `brain-gateway`, and in another project `records` would be another volume.
+
+- **With `brain-private`:** the default stage passes, with a warning that a service without a login runs. The script checks that service too ([deploy-oauth.md](deploy-oauth.md#the-service-without-a-login)).
+- **With `brain-public`:** use `--stage public`. Both services write the same repository, so they must share the same volume on the same host (ADR 021, section 5). The script does not check that.
 
 ## 3. Healthcheck
 
@@ -123,7 +132,7 @@ Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-
    - Never route `/mcp`. It stays internal, and the assertion check still guards it.
    - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only. A `/mcp` request with `<BRAIN_FILES_HOST>` gets 421.
    - If a deploy tool generates the proxy labels from a domain field, do not set a domain on `brain-gateway` there: the generated router would match every path. Run the check on the compose the tool actually deploys.
-5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>` (section 2 says which failures are expected).
+5. **Check the compose** with `python scripts/check-deploy.py <compose actually deployed>`.
 6. **On the gateway side, add the three tools** with per-tool scopes, then restart the gateway:
 
    | Public name | Scope |
@@ -177,7 +186,7 @@ Do these steps before the gateway steps. The studies client must not exist befor
   - `FORWARDED_ALLOW_IPS` set to the proxy network subnet;
   - DNS for `<BRAIN_FILES_HOST>` and the proxy router for `/upload/` and `/download/` only, never `/mcp`;
   - `BRAIN_MCP_ALLOWED_HOSTS` stays the internal host only.
-- [ ] Run `python scripts/check-deploy.py <compose actually deployed>` (section 2 says which failures are expected).
+- [ ] Run `python scripts/check-deploy.py <compose actually deployed>`.
 - [ ] Healthcheck: a `POST /mcp` without the header answers `401` (section 3). From outside, `https://<BRAIN_FILES_HOST>/mcp` answers 404 from the proxy.
 
 ### On the gateway (gateway owner)

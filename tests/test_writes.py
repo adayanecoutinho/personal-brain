@@ -465,14 +465,10 @@ def test_cli_writable_with_auth_needs_uploads(tmp_path, capsys):
 
 
 def test_example_compose_writes_only_from_brain_public():
-    from pathlib import Path
-
-    from test_oauth import _load_check_deploy
+    from test_oauth import _all_examples, _load_check_deploy
 
     _root, module = _load_check_deploy()
-    compose = yaml.safe_load(
-        (Path(__file__).resolve().parent.parent / "docker-compose.example.yml").read_text(encoding="utf-8")
-    )
+    compose = _all_examples()
     assert module.check(compose, "public") == []
     public, private = compose["services"]["brain-public"], compose["services"]["brain-private"]
     assert "--writable" in public["command"] and "records:/data/records" in public["volumes"]

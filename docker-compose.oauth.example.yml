@@ -1,0 +1,61 @@
+# Example only. Values are fictional. Do not apply this file as-is.
+# The mode with its own OAuth login (ADR 015). Not in production (ADR 026).
+# brain-public has proxy labels and must run with --auth. It writes (ADR 017): records mounted
+# read-write, --writable, and the /data/uploads volume (ADR 018).
+# Check it with: python scripts/check-deploy.py --stage public docker-compose.oauth.example.yml
+# This is another layout, not an add-on. Do not start it next to docker-compose.example.yml:
+# in the same project, --remove-orphans would remove brain-gateway; in another project,
+# `records` would be another volume. To run both services, add this one to the compose
+# file you deploy.
+
+services:
+  brain-public:
+    image: personal-brain:local
+    command:
+      - personal-brain
+      - serve
+      - --transport
+      - http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --records
+      - /data/records
+      - --db
+      - /data/index/index.db
+      - --auth
+      - --auth-db
+      - /data/auth/auth.db
+      - --public-url
+      - https://brain.example.invalid
+      - --writable
+      - --uploads
+      - /data/uploads
+    environment:
+      GITHUB_CLIENT_ID: "replace-me"
+      GITHUB_CLIENT_SECRET: "replace-me"
+      ALLOWED_GITHUB_USER_ID: "0"
+      TOKEN_PEPPER: "replace-me-with-a-long-random-value"
+      # Required: the subnet of the Docker network shared with the proxy (CIDR), from
+      # `docker network inspect`. Not the proxy container's IP (docs/deploy-oauth.md, section 3).
+      FORWARDED_ALLOW_IPS: "${PROXY_SUBNET:?set PROXY_SUBNET to the proxy network subnet}"
+    volumes:
+      # Read-write: the data repository must be owned by uid 10001 (docs/deploy-oauth.md).
+      - records:/data/records
+      - index-public:/data/index
+      # New named volumes: inherit owner 10001, mode 700 from the image. No init container.
+      - auth:/data/auth
+      - uploads:/data/uploads
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.brain-public.rule=Host(`brain.example.invalid`)
+      - traefik.http.routers.brain-public.tls=true
+      - traefik.http.services.brain-public.loadbalancer.server.port=8000
+    restart: unless-stopped
+
+volumes:
+  records:
+  index-public:
+  auth:
+  uploads:

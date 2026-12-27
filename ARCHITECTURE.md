@@ -429,7 +429,7 @@ flowchart TB
 - **There is no second search path.** If `mcp-gateway` or `brain-gateway` fails, the Brain cannot be searched from the phone or from the computer until it is back. The files can still be read through a read-only SFTP view while the server is up ([ADR 026](docs/adr/026-retire-brain-public-and-brain-private.md#consequences)).
 - **The only uptime check runs outside the server.** An external monitor calls the public health endpoint of `mcp-gateway` every 5 minutes, so it covers an outage of the whole server. It was tested on 23 December 2026 with an outage and a recovery, and both e-mails arrived. It does not detect a stopped Brain behind `mcp-gateway` or a login problem.
 
-The example layout is in [docker-compose.example.yml](docker-compose.example.yml). It still includes `brain-private` and `brain-public`, which are not in production.
+The example layout is in [docker-compose.example.yml](docker-compose.example.yml). The two modes that are not in production have their own files: [docker-compose.oauth.example.yml](docker-compose.oauth.example.yml) and [docker-compose.private.example.yml](docker-compose.private.example.yml).
 
 ## Security and privacy
 

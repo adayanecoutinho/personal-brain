@@ -15,28 +15,77 @@ This document lists the steps that only the owner of the data can take.
 The code in this repository does not create a GitHub OAuth App, change DNS,
 open a proxy route, or write secrets.
 
-The layout of this mode is in `docker-compose.example.yml`: two containers
-from the same image, next to the optional `brain-gateway`. `brain-private` has
-no login and no proxy labels ([below](#the-service-without-a-login)).
-`brain-public` runs with `--auth` and has proxy labels.
-`scripts/check-deploy.py` verifies that split. Use `--stage private-only` while the public service is deployed without
-proxy labels (no Brain service may have any), and the default `--stage public`
-once the route is meant to open:
+The layout of this mode is in `docker-compose.oauth.example.yml`: one service,
+`brain-public`, which runs with `--auth` and has proxy labels. It is another
+layout, not an add-on to `docker-compose.example.yml`. To run it next to
+`brain-gateway`, add the service to the compose file you deploy
+([deploy-gateway.md](deploy-gateway.md#running-another-mode-next-to-it)).
+
+`scripts/check-deploy.py` checks the compose file you actually deploy. Use
+`--stage private-only` while `brain-public` is deployed without proxy labels (no
+`brain-*` service may have any), and `--stage public` once the route is meant to open:
 
 ```
-python scripts/check-deploy.py --stage private-only docker-compose.example.yml
+python scripts/check-deploy.py --stage public <compose actually deployed>
 ```
 
-(The example file itself has labels on `brain-public`, so it passes only in the
-`public` stage; check the compose you actually deploy.)
+If `brain-gateway` already has its file routes, no stage passes before the route of
+`brain-public` opens. Use `--stage public`: the only expected failure is
+`brain-public must have proxy labels`.
+
+### The command of a Brain service
+
+In every stage, a Brain service must run a plain command. The script fails with
+`must run personal-brain serve as a plain command` if the command uses a shell
+(`sh -c`, `bash`), or if a command in text form has quotes, redirections or other shell
+syntax. It also refuses an option, or the value of `--transport`, that comes from a
+variable. To fix it, write the command as a list, one item per word, as in
+`docker-compose.oauth.example.yml`. The value of any other option may be a variable. A
+command in text form accepts only a plain `${NAME}`; `${NAME:-default}` needs the list form.
+
+```yaml
+command:
+  - personal-brain
+  - serve
+  - --transport
+  - http
+  - --host
+  - 0.0.0.0
+  - --records
+  - /data/records
+  - --db
+  - /data/index/index.db
+  - --auth
+  - --auth-db
+  - /data/auth/auth.db
+  - --public-url
+  - https://brain.example.invalid
+```
+
+The rule covers every `brain-*` service, even a helper that runs another program, and any
+command that names `personal-brain` and `serve`, such as `rclone serve` on a path with that
+name. If the service is not a Brain service, rename the service or the path.
 
 ### The service without a login
 
 `brain-private` runs `serve` without `--auth` or `--gateway`, so it trusts every
 caller that can reach it. It is not in production. The mode is for local use. If
 you run it on a server, never give it a public route: reach it only from inside
-the server or through an SSH tunnel.
+the server or through an SSH tunnel. The layout is in
+`docker-compose.private.example.yml`.
 
+- **Check the compose file.** On its own, use `--stage private-only`. Next to
+  `brain-gateway`, the default stage passes with a warning. In every stage,
+  `scripts/check-deploy.py` fails if the service has proxy labels, runs with
+  `--writable`, mounts anything read-write other than its index (`/data/index`),
+  publishes a port outside the loopback address, or shares a network namespace
+  (`network_mode`). It finds a service without a login by its command, whatever the
+  service is called. It does not see a command hidden in a script file or in the image;
+  `extends`; a renamed image or a `build` with no command and without both Brain volumes;
+  or the image, the program or the word `serve` taken from a variable. Run it on the
+  output of `docker compose config`, which resolves `extends` and the variables of the
+  compose file. That output has the secrets in plain text: do not keep or share it, and
+  delete it after the check.
 - **Give it the same image as the other Brain services.** With an older image, one
   record in a newer format makes the whole index rebuild fail, and the service keeps
   serving its previous index, without recent records.
@@ -100,7 +149,7 @@ request has an `Origin` header, only the origin of `--public-url`. Anything else
 reverse proxy must pass the original `Host` through (Traefik does by default). `/health`,
 the OAuth routes and the file routes are not checked.
 
-The process itself starts without `FORWARDED_ALLOW_IPS`, so the example compose
+The process itself starts without `FORWARDED_ALLOW_IPS`, so `docker-compose.oauth.example.yml`
 enforces it: it takes the value from `PROXY_SUBNET` with no default, and
 `docker compose` refuses to start when that is unset. The placeholder
 `192.0.2.0/24` in `.env.example` is a documentation range, not a real network.
@@ -110,7 +159,7 @@ enforces it: it takes the value from `PROXY_SUBNET` with no default, and
 
 The image creates `/data/auth` owned by uid 10001 (`brain`) with mode 700. A
 **new, empty named volume** mounted at `/data/auth` inherits that owner and
-mode on first use, so `docker-compose.example.yml` needs no preparation
+mode on first use, so `docker-compose.oauth.example.yml` needs no preparation
 container. Docker does not do this in these cases, and the volume then needs a
 one-time `chown 10001` / `chmod 700`:
 

@@ -1,80 +1,13 @@
 # Example only. Values are fictional. Do not apply this file as-is.
-# brain-private stays off the reverse proxy and is reached through the SSH tunnel.
-# brain-public is the only service with proxy labels and must run with --auth.
-# brain-public is also a writer (ADR 017), with brain-gateway only when it runs --writable: records mounted read-write, --writable,
-# and the /data/uploads volume (ADR 018). brain-private keeps records read-only.
-# brain-gateway (ADR 021) is the second backend behind mcp-gateway: /mcp is reached only on
-# the internal network and every MCP request needs the gateway's signed assertion. With
-# --uploads (ADR 022) it also serves the file routes; its only proxy rule covers /upload/ and
-# /download/, never /mcp. No ports.
-# brain-private (no login) and brain-public (its own OAuth login) do not run in production (ADR 026).
+# The layout in production (ADR 026): brain-gateway is the only Brain service.
+# It is a backend behind mcp-gateway (ADR 021): /mcp is reached only on the internal network
+# and every MCP request needs the gateway's signed assertion. With --uploads (ADR 022) it also
+# serves the file routes; its only proxy rule covers /upload/ and /download/, never /mcp. No ports.
+# Check it with: python scripts/check-deploy.py docker-compose.example.yml
+# Other modes, not in production: docker-compose.oauth.example.yml (its own OAuth login) and
+# docker-compose.private.example.yml (no login).
 
 services:
-  brain-private:
-    image: personal-brain:local
-    command:
-      - personal-brain
-      - serve
-      - --transport
-      - http
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --records
-      - /data/records
-      - --db
-      - /data/index/index.db
-    volumes:
-      - records:/data/records:ro
-      - index-private:/data/index
-    restart: unless-stopped
-
-  brain-public:
-    image: personal-brain:local
-    command:
-      - personal-brain
-      - serve
-      - --transport
-      - http
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --records
-      - /data/records
-      - --db
-      - /data/index/index.db
-      - --auth
-      - --auth-db
-      - /data/auth/auth.db
-      - --public-url
-      - https://brain.example.invalid
-      - --writable
-      - --uploads
-      - /data/uploads
-    environment:
-      GITHUB_CLIENT_ID: "replace-me"
-      GITHUB_CLIENT_SECRET: "replace-me"
-      ALLOWED_GITHUB_USER_ID: "0"
-      TOKEN_PEPPER: "replace-me-with-a-long-random-value"
-      # Required: the subnet of the Docker network shared with the proxy (CIDR), from
-      # `docker network inspect`. Not the proxy container's IP (docs/deploy-oauth.md, section 3).
-      FORWARDED_ALLOW_IPS: "${PROXY_SUBNET:?set PROXY_SUBNET to the proxy network subnet}"
-    volumes:
-      # Read-write: the data repository must be owned by uid 10001 (docs/deploy-oauth.md).
-      - records:/data/records
-      - index-public:/data/index
-      # New named volumes: inherit owner 10001, mode 700 from the image. No init container.
-      - auth:/data/auth
-      - uploads:/data/uploads
-    labels:
-      - traefik.enable=true
-      - traefik.http.routers.brain-public.rule=Host(`brain.example.invalid`)
-      - traefik.http.routers.brain-public.tls=true
-      - traefik.http.services.brain-public.loadbalancer.server.port=8000
-    restart: unless-stopped
-
   brain-gateway:
     image: personal-brain:local
     command:
@@ -109,8 +42,7 @@ services:
       # Never --auth: the gateway does the OAuth login.
     environment:
       # The same secret the gateway signs with for this backend (its GATEWAY_KEY_BRAIN).
-      # Empty is fail-closed: the service refuses to start without a valid key, and the
-      # other services still start without this variable.
+      # Empty is fail-closed: the service refuses to start without a valid key.
       BRAIN_GATEWAY_HMAC_KEY: ${GATEWAY_KEY_BRAIN:-}
       # The Host the gateway sends: this service name and port on mcp-internal. The files
       # host is not listed: /mcp from the proxy gets 421, and the proxy never routes it.
@@ -118,7 +50,8 @@ services:
       # Key of the upload and download token digests, at least 32 characters. Its own
       # value, not brain-public's TOKEN_PEPPER. Empty is fail-closed.
       BRAIN_UPLOADS_PEPPER: ${GATEWAY_UPLOADS_PEPPER:-}
-      # The subnet of the Docker network shared with the proxy, as for brain-public.
+      # Required: the subnet of the Docker network shared with the proxy (CIDR), from
+      # `docker network inspect`. Not the proxy container's IP (docs/deploy-oauth.md, section 3).
       FORWARDED_ALLOW_IPS: "${PROXY_SUBNET:?set PROXY_SUBNET to the proxy network subnet}"
     volumes:
       # Read-write because of --writable. Without it, mount with :ro.
@@ -161,11 +94,7 @@ services:
 
 volumes:
   records:
-  index-private:
-  index-public:
   index-gateway:
-  auth:
-  uploads:
   uploads-gateway:
 
 networks:

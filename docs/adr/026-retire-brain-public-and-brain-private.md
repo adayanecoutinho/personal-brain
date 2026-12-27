@@ -1,6 +1,6 @@
 # 026. Retire `brain-public` and `brain-private` from production
 
-- **Status:** Accepted
+- **Status:** Accepted. The example compose file and `scripts/check-deploy.py` now follow this layout ([guide](../deploy-gateway.md#2-compose-service))
 - **Date:** 2026-12-27
 - **Amends:** [ADR 008](008-tunnel-before-oauth.md) (no service in production is reached through the SSH tunnel), [ADR 015](015-oauth-with-github-login.md) (neither the mode with its own login nor the private listener of section 6 is in production), [ADR 017](017-writes-from-chat.md) (`brain-gateway` is now the only service, and the only writer), [ADR 021](021-gateway-backend-mode.md) and [ADR 022](022-attachments-through-the-gateway.md) (`brain-public` is no longer kept running as the rollback), [ADR 024](024-hybrid-search-and-answer-evaluation.md) (hybrid search on `brain-public` is no longer a next step)
 

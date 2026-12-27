@@ -646,11 +646,10 @@ def test_migration_restores_files_on_value_error(tmp_path, monkeypatch):
 
 
 def test_check_deploy_refuses_any_writable_mount_on_the_private_service():
-    import yaml as pyyaml
-    from test_oauth import _load_check_deploy
+    from test_oauth import _all_examples, _load_check_deploy
 
-    root, module = _load_check_deploy()
-    compose = pyyaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
+    _root, module = _load_check_deploy()
+    compose = _all_examples()
     private = compose["services"]["brain-private"]
     private["volumes"] = [*private["volumes"], "/srv/elsewhere:/mnt/data"]
     assert "brain-private must mount /mnt/data read-only (:ro)" in module.check(compose, "public")

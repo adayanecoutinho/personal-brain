@@ -583,12 +583,10 @@ def test_cli_writable_http_without_auth_or_gateway_stays_on_loopback(tmp_path, c
 
 
 def _example_compose():
-    import yaml
-    from test_oauth import _load_check_deploy
+    from test_oauth import _all_examples, _load_check_deploy
 
-    root, module = _load_check_deploy()
-    compose = yaml.safe_load((root / "docker-compose.example.yml").read_text(encoding="utf-8"))
-    return compose, module
+    _root, module = _load_check_deploy()
+    return _all_examples(), module
 
 
 def test_example_gateway_service_serves_mcp_internally_and_only_files_publicly():

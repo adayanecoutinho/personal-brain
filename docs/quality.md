@@ -60,7 +60,7 @@ The restore drill used the real data, on 30 November 2026. The 64 seconds go fro
 
 ## Security and privacy
 
-- **In CI:** a secret scan; a check that sends random terms through the tools and fails if one reaches the container logs ([ADR 007](adr/007-no-content-in-logs.md)); a check that the container does not run as root; a check that the embedding model works without network access.
+- **In CI:** a secret scan; a check that sends random terms through the tools and fails if one reaches the container logs ([ADR 007](adr/007-no-content-in-logs.md)); a check that the container does not run as root; a check that the embedding model works without network access; a run of the image in gateway mode with the production restrictions, which refuses requests without a valid signature, then writes, commits and finds a fictional record, and checks that neither its text nor the keys reach the logs ([ADR 021](adr/021-gateway-backend-mode.md)).
 - **Covered by tests:** domain scopes, OAuth failure cases, read-only queries, FTS5 input quoting and write validation.
 - **By design:** no record text or query in logs, no public exposure before OAuth, no real data in the public repository.
 

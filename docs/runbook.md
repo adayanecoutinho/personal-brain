@@ -30,9 +30,9 @@ Two rules apply to every section:
 - Logs and checks never include record content, query terms, file names or
   tokens ([ADR 007](adr/007-no-content-in-logs.md)). Do not paste any of those
   into a ticket, a chat or a pull request while debugging.
-- Do not publish, restart the platform or restore during a backup window. Look up
-  your backup schedule first; a publication that overlaps a backup can leave the
-  backup with a half-written state.
+- Do not publish, restart the platform, restore, commit by hand to the data repository
+  or start a disposable container during a backup window. Look up your backup schedule
+  first; a change that overlaps a backup can leave the backup with a half-written state.
 
 ## 1. The downtime alert fired
 
@@ -394,45 +394,140 @@ something is stored outside the known folders, or search is out of date. The log
 | `INDEX_MASS_INVALID` | More invalid records than valid ones. The previous index is serving. Suspect a wrong folder or a format change before the records |
 | `INDEX_REBUILD_FAILED: unreadable_folder` | A folder cannot be listed. Check that the records belong to uid 10001 |
 | `INDEX_REBUILD_FAILED: <class name>` | Any other failure, for example no space on the disk |
+| `SUMMARY_FAILED: <class name>` | The count at start failed. The start goes on: read the lines after it |
 | `SERVING_PREVIOUS_INDEX` | The rebuild at start failed. The service tries again by itself |
 
 Until it is fixed, do not trust an empty answer. A training restriction can be among the
 records left out.
 
-**Count them.** In a disposable container, without network and with the records mounted
-read-only. It prints counts and codes, never a name:
+**Outside the backup windows.** Do everything below outside them. The fix writes to the
+data repository, and a disposable container can confuse the check that a backup makes of
+the running services.
+
+**Count them.** On the server, in `bash`. The function runs a command in a disposable
+container, without network and with the records mounted read-only:
 
 ```
-docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
-  --user 10001:10001 --mount type=bind,src=<data repository>,dst=/data/records,readonly \
-  <image> personal-brain validate --records /data/records
+brain_check() {  # brain_check <image> <arguments of personal-brain>
+  docker run --rm --log-driver none --network none --read-only --tmpfs /tmp --cap-drop ALL \
+    --security-opt no-new-privileges:true --user 10001:10001 \
+    --mount type=bind,src=<data repository>,dst=/data/records,readonly \
+    "$1" personal-brain "${@:2}" 2>&1 |
+    grep -E '^(valid: [0-9]+  invalid: [0-9]+|  [a-z0-9_]+: [0-9]+|indexed [0-9]+ records|BUILD_FAILED: (semantic [A-Za-z]+, )?index not changed)$'
+  local code=${PIPESTATUS[0]}
+  echo "exit code: $code"
+  return "$code"
+}
+brain_check <image> validate --records /data/records
 ```
 
+- **Keep the filter and `--log-driver none`.** An older image can stop with an error that
+  has the name of a file. The filter lets only counts, codes and fixed lines through, and
+  Docker keeps no log of the container. The exit code is the one of the program.
 - Require the line `valid: N  invalid: M`, with a plausible total. Without that line the
   program failed, and there is no count.
 - Before a publication, run it with the new image. An older one does not report every date
   that does not exist, and counts one file less for each repeated id.
 
-**Fix them.** On your own computer, in your copy of the records: `personal-brain validate
---records <folder> --show-paths` names the files. Do not run it on the server, because the
-names would reach its logs. A repeated id is usually a copy of a file: delete the copy, or
-give it another id. Then commit the fix in the data repository.
+**Fix them.** The data repository has no remote, the SFTP view is read-only, and a `git
+push` to it is refused, because its branch is checked out. So the records travel as a Git
+bundle, a single file: to your computer, where the names can be shown, and back. No name is
+typed or logged on the server.
 
-**When the notice goes away.** At the next rebuild that works: within 30 seconds of the
-commit, on the next call, or right after a write from the chat or a restart. Fixing the
-file without a commit does not trigger a rebuild.
+1. On the server, as root, in `bash`. `as_service` runs one command as uid 10001. Never run
+   `git` there as root. `<login>` is the account you use for `scp`, and
+   `<temporary folder>` is new and outside `<data repository>`:
 
-**Try an older image before going back to it.** Same container, with this command:
+   ```
+   as_service() {
+     setpriv --reuid 10001 --regid 10001 --clear-groups \
+       env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 \
+       GIT_AUTHOR_NAME="Personal Brain" GIT_AUTHOR_EMAIL=brain@localhost \
+       GIT_COMMITTER_NAME="Personal Brain" GIT_COMMITTER_EMAIL=brain@localhost "$@"
+   }
+   install -d -m 770 -o <login> -g 10001 <temporary folder>
+   as_service git -C <data repository> bundle create --quiet <temporary folder>/records.bundle HEAD
+   ```
+
+2. On your computer, on Linux or in WSL, because Windows changes some file names:
+
+   ```
+   scp <login>@<server>:<temporary folder>/records.bundle records.bundle
+   git -c advice.detachedHead=false clone --quiet records.bundle <copy>
+   personal-brain validate --records <copy> --show-paths
+   ```
+
+   The counts must be the ones from the server. If they are not, go to "When the copy looks
+   healthy" below. A name such as `caf\xe9.md` has a byte that is not UTF-8: in `bash`, type
+   it as `$'caf\xe9.md'`.
+3. Fix the files in `<copy>`. A repeated id is usually a copy of a file: delete the copy, or
+   give it another id. Repeat the `validate` until it says `invalid: 0`. Then make **one**
+   commit, with no record content in the message, and send it:
+
+   ```
+   git -C <copy> add --all
+   git -C <copy> commit --quiet -m "fix invalid records"
+   git -C <copy> bundle create --quiet - HEAD~1..HEAD > fix.bundle
+   scp fix.bundle <login>@<server>:<temporary folder>/fix.bundle
+   ```
+
+4. On the server, in the same shell as step 1. `flock` waits for the lock that the service
+   takes to write, so the service can stay up:
+
+   ```
+   as_service git -C <data repository> fetch --quiet <temporary folder>/fix.bundle HEAD
+   as_service flock <data repository>/.git/personal-brain-write.lock \
+     git -C <data repository> merge --ff-only --quiet FETCH_HEAD
+   ```
+
+   If `--ff-only` refuses, or the bundle "lacks prerequisite commits", nothing changed. If a
+   record was written after step 1, start again from step 1 and make the same fixes.
+5. Check. The first two commands must print `0`, and the count must say `invalid: 0`:
+
+   ```
+   as_service git -C <data repository> status --porcelain | wc -l
+   find <data repository> -not -user 10001 | wc -l
+   brain_check <image> validate --records /data/records
+   ```
+
+6. Delete `<temporary folder>` on the server, and both bundles and `<copy>` on your computer.
+   They hold every record.
+
+**When the copy looks healthy.** The copy has only what was committed, so it does not show a
+permission problem or a change that nobody committed. On the server, these print only counts:
 
 ```
-<older image> personal-brain build --records /data/records --db /tmp/i.db --semantic on
+find <data repository> -not -user 10001 | wc -l
+as_service find <data repository> -not -readable 2>/dev/null | wc -l
+as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
+```
+
+- If one of the first two is not `0`: `chown -R 10001 <data repository>` and
+  `chmod -R u+rwX <data repository>`. Then restart `brain-gateway`, because this makes no
+  commit.
+- If only the third is not `0`, commit the pending changes as the service user, then start
+  again from step 1:
+
+  ```
+  as_service flock <data repository>/.git/personal-brain-write.lock sh -c \
+    'git -C "$1" add --all && git -C "$1" commit --quiet -m "commit pending changes"' sh <data repository>
+  ```
+
+**When the notice goes away.** At the next rebuild that works: within 30 seconds of the
+commit, on the next call, or right after a write from the chat or a restart. Fixing a file
+without a commit does not trigger a rebuild.
+
+**Try an older image before going back to it.** With the function above:
+
+```
+brain_check <older image> build --records /data/records --db /tmp/i.db --semantic on
 ```
 
 | Output | The older image |
 |---|---|
 | `indexed N records` | Starts normally |
 | `BUILD_FAILED` | Starts only if the volume has an index, and serves it without new records. If it is from before ADR 027, it says nothing about what is missing |
-| Exit code 1 and neither line | Does not start |
+| Exit code 1 and neither of those lines, often with no line at all | Does not start |
 | Exit code 125 to 127, or 137 | Nothing about the records: a Docker or command error, or a process killed for lack of memory |
 
 In the second and third cases, keep the new version running if it still works, fix the

@@ -30,4 +30,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [024](024-hybrid-search-and-answer-evaluation.md) | Hybrid search and answer evaluation | Accepted, amended by 026 |
 | [025](025-documentation-site.md) | A documentation site with Starlight on GitHub Pages | Accepted |
 | [026](026-retire-brain-public-and-brain-private.md) | Retire `brain-public` and `brain-private` from production | Accepted |
-| [027](027-serve-without-invalid-records.md) | Serve the valid records and say what is missing | Proposed |
+| [027](027-serve-without-invalid-records.md) | Serve the valid records and say what is missing | Accepted |

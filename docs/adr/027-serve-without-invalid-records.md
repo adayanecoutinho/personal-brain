@@ -1,6 +1,6 @@
 # 027. Serve the valid records and say what is missing
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
 - **Amends:**
   - [ADR 012](012-invalid-records-degrade-gracefully.md): in `serve`, validation is no longer all-or-nothing, and the alternative rejected there is accepted, with a notice;
@@ -24,11 +24,13 @@ ADR 012 made validation all-or-nothing: one invalid record, and the index does n
 
 - **`serve` indexes the valid records and leaves the invalid ones out,** both at start and when it rebuilds while running.
 - **`build` and `validate` stay strict.** Any invalid record still gives exit code 1, and `build` does not touch the index. They are the tools I use to find and fix the data.
-- **The index stores what was left out,** in a derived table: domain, error code and count. It never stores a file name, a title or an id. It is swapped in by the same rename as the records (ADR 003), and an answer reads both through one connection, so the notice and the results always describe the same index. Every build writes the table, even when it is empty.
+- **The index stores what was left out,** in a derived table: domain, error code and count. It never stores a file name, a title or an id. It is swapped in by the same rename as the records (ADR 003), and an answer reads both through one connection, so the count and the results always describe the same index. Whether the index is out of date is read before that connection opens: if another call rebuilds the index in the middle, the answer from the old one still says so, and the worst case is a notice too many. Every build writes the table, even when it is empty.
 - **More errors become record errors:**
   - `invalid_date` now also covers a date that is not in the calendar, quoted or not;
   - `invalid_yaml` also covers a value in any other field that the YAML parser cannot convert, or that cannot be stored as text;
-  - `unreadable` is a new code, for a file the server cannot read.
+  - `unreadable` is a new code, for a file the server cannot read;
+  - `invalid_file_name` is a new code, for a file name that is not valid UTF-8, which the index cannot store.
+- **No single file can stop the rebuild or the start.** Any other failure while one file is read or checked is an error of that file, with a fixed code. A header with more than 20 YAML aliases is `invalid_yaml`, because a few of them can expand into billions of values and exhaust the memory. A failure of the machine, such as too many open files or no memory, is not blamed on a file: the rebuild fails and the previous index stays. The summary printed at start cannot stop the start either.
 - **A folder that cannot be listed is a failure, not an empty folder.** Python skips a subfolder without permission in silence, so a whole domain could vanish with no error and no count. If the records folder is missing, or any folder in it cannot be listed, the rebuild fails: the previous index stays, with the out-of-date notice, and without one the server does not start. `build` and `validate` fail too, with the code `unreadable_folder`. The `.git` folder at the root is not walked: it holds no records.
 - **An impossible date in a filter of `search`** is answered as `invalid_filter`, like any other bad filter.
 - **Non-fatal errors do not change.** A record with a missing attachment, for example, stays in the index (ADR 018).
@@ -77,7 +79,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 
 **One deliberate exception to ADR 011.** A file outside the known domain folders has no domain, so no scope can own it. Every caller that can read some domain gets a fixed sentence about it, with no count, code or name. It reveals that a misplaced file exists, which may be a health record. I accept that, because otherwise the loss would be silent again.
 
-**Writes that refuse.** They read the disk, not the index, so the count in a refused write comes from that same read. Otherwise a record broken a few seconds ago could be answered as `not_found` with no notice.
+**Writes that refuse.** They read the disk, not the index, so the count in a refused write comes from that same read. Otherwise a record broken a few seconds ago could be answered as `not_found` with no notice. A folder that cannot be listed is not counted as one record, because it may hide many: that answer has the out-of-date sentence.
 
 **Text.** The notice joins the sentences that apply, in this order, and always ends with the closing one:
 
@@ -102,7 +104,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 - **A failed rebuild is tried again on a later call, at most once every 30 seconds,** even without a new commit. A persistent failure must not rebuild the index on every query. Any failure counts, including one that the code does not expect: it is logged by its class name only, and never reaches the caller as an error.
 - **A start that failed to rebuild no longer marks the index as current.** Today it does, and nothing is tried again until the next commit.
 - **The notice ends at the next successful rebuild:** after a commit, a write from the chat, or a restart. Fixing the file without a commit does not trigger one.
-- **Log:** `INDEX_NOTES_SKIPPED` for the records left out, `INDEX_MASS_INVALID` for the guard of section 2 and `INDEX_REBUILD_FAILED` for any other failure. Codes, counts and class names only, and a line is written only when it changes.
+- **Log:** `INDEX_NOTES_SKIPPED` for the records left out, `INDEX_MASS_INVALID` for the guard of section 2 and `INDEX_REBUILD_FAILED` for any other failure. `SUMMARY_FAILED` means that the count printed at start failed. Codes, counts and class names only, and a line is written only when it changes.
 
 ## Alternatives considered
 
@@ -119,7 +121,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 - **An invalid training restriction or health note disappears from search.** The notice is the only signal, and it depends on the assistant repeating it to me.
 - **A bad edit removes an old record from search,** and an open item from `open_items`, where the previous version used to stay. This is the price of the decision.
 - **A notice that never goes away becomes noise.** Records have to be fixed, not tolerated. Counting the invalid ones before the deploy keeps the first notice meaningful.
-- **Records that are visible today can leave search:** those with a quoted date that does not exist. Repeated ids now remove every file with the id. The count before the deploy must use the new version, because the old one does not report the dates and counts one file less per repeated id.
+- **Records that are visible today can leave search:** those with a quoted date that does not exist, an id or a date that ends with a line break, or more than 20 aliases. Repeated ids now remove every file with the id. The count before the deploy must use the new version, because the old one does not report the dates and counts one file less per repeated id.
 - **After the deploy, the gateways must be restarted and the client reconnected.** `mcp-gateway` reads the descriptions and the schemas once, when it starts. Without the restart the notice arrives, but its explanation does not.
 - **Up to 30 seconds without a notice.** A commit made outside the chat is noticed on the first call after the interval, as today. Calls answered while another one rebuilds the index still see the previous one. If `git` cannot read the head of the repository, the server still does not know that the index is old.
 
@@ -130,8 +132,8 @@ The older version can read an index that has the extra table. What happens at it
 | Records | The older version |
 |---|---|
 | All valid by its rules | Starts and rebuilds the index. The table disappears. A quoted full date that does not exist comes back to search |
-| An invalid record that it reports as an error or, with semantic search on, a month that does not exist (`2026-13`) | Starts on the index left by the new version. The records left out stay out, **with no notice**, and new ones do not show up |
-| An unquoted full date that does not exist (`2026-02-30`), a file it cannot read or, with semantic search off, a month that does not exist | Does not start |
+| An invalid record that it reports as an error or, with semantic search on, a month that does not exist (`2026-13`) or a file name that is not UTF-8 | Starts on the index left by the new version. The records left out stay out, **with no notice**, and new ones do not show up |
+| An unquoted full date that does not exist (`2026-02-30`), a file it cannot read, a header with a deep chain of aliases or, with semantic search off, a month that does not exist or a file name that is not UTF-8 | Does not start |
 
 So before going back, the older version must be tried on the current records, and an invalid record should be fixed first. The second case is the dangerous one: a restriction can be missing and nothing says so.
 
@@ -147,6 +149,8 @@ So before going back, the older version must be tried on the current records, an
 - An index from the older version is read by the new one, and the other way round.
 - More invalid than valid records, at start and while running; a tie; and every record invalid followed by a write from the chat.
 - A folder without permission, on Linux and without root.
+- A file name that is not UTF-8, on Linux, a header with a deep chain of aliases and one whose aliases multiply: only that file is left out.
+- A rebuild in the middle of a read or of a write does not drop the notice.
 - A record whose text imitates the notice changes nothing in the answer around it.
 - `search` and `open_items` answers match the published schema, with and without the notice.
 - With nothing to report, every answer is the same as before.

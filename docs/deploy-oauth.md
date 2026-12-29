@@ -86,11 +86,15 @@ the server or through an SSH tunnel. The layout is in
   output of `docker compose config`, which resolves `extends` and the variables of the
   compose file. That output has the secrets in plain text: do not keep or share it, and
   delete it after the check.
-- **Give it the same image as the other Brain services.** With an older image, one
-  record in a newer format makes the whole index rebuild fail, and the service keeps
-  serving its previous index, without recent records.
+- **Give it the same image as the other Brain services.** An older image leaves records
+  in a newer format out of search. One from before
+  [ADR 027](adr/027-serve-without-invalid-records.md) does worse: one such record makes
+  the whole index rebuild fail, and the service keeps serving its previous index, without
+  recent records and without saying so.
 - **Check its last start.** The log must show `indexed`, and not
-  `SERVING_PREVIOUS_INDEX`.
+  `SERVING_PREVIOUS_INDEX`. `INDEX_NOTES_SKIPPED` means that it started without the
+  invalid records: count them and fix them
+  ([runbook](runbook.md#5-some-records-are-out-of-search)).
 - **Check that it can read the head of the data repository.** If `git` fails inside
   the container, new commits are not picked up until a restart, and nothing in the log
   says so. This must print the same commit as the repository on the host:

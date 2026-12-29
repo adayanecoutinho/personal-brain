@@ -177,7 +177,7 @@ This takes the Brain offline for every MCP client, because no other service runs
 
 Do these steps before the gateway steps. The studies client must not exist before every Brain service runs the new image.
 
-- [ ] Rebuild the image from the merged `main` and recreate **every** Brain service that runs: `brain-gateway`, and `brain-private` and `brain-public` if you run them. They share the `records` volume, and an older image reports every file under `studies/` as an invalid record (ADR 012). Run the private eval on the server with the new image too. The new domain needs no migration.
+- [ ] Rebuild the image from the merged `main` and recreate **every** Brain service that runs: `brain-gateway`, and `brain-private` and `brain-public` if you run them. They share the `records` volume, and an image from before ADR 023 reports every file under `studies/` as an invalid record. Run the private eval on the server with the new image too. The new domain needs no migration.
 - [ ] If the deployed compose passes `--domains` to a service, add `studies` to the list of `brain-gateway`, and of `brain-public` if it runs and the owner wants studies from that connector. Without `--domains` a service serves every domain, studies included.
 - [ ] Writes on `brain-gateway` (section 4): `--writable`, `/data/records` without `:ro`, data repository owned by uid 10001. The studies agent writes, so it cannot work through a read-only `brain-gateway`.
 - [ ] Attachments on `brain-gateway` (section 5):
@@ -217,4 +217,4 @@ Do these steps before the gateway steps. The studies client must not exist befor
 
 - Studies: remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
 - Attachments: section 7. Stopping `brain-gateway` also takes its file routes down, and no other service in production serves originals.
-- Do not roll back the image once a studies note exists: an older image reports every file under `studies/` as an invalid record. Roll back by removing the client or stopping `brain-gateway`, not by downgrading the Brain.
+- Do not roll back to an image from before ADR 023 once a studies note exists: it reports every file under `studies/` as an invalid record. Roll back by removing the client or stopping `brain-gateway`, not by downgrading the Brain.

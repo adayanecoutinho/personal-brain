@@ -181,14 +181,26 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    `brain-gateway` included.
 3. Write down the data repository `HEAD` (command above).
 4. Do it outside the backup windows.
-5. If the new version changes `uploads.db`, read its ADR for downgrade notes first.
+5. Count the invalid records with the **new** image, and try the image that is running now
+   on the current records ([section 5](#5-some-records-are-out-of-search)). The first
+   tells what will leave search. The second tells whether a rollback is possible.
+6. If the new version changes `uploads.db`, read its ADR for downgrade notes first.
    The same goes for `auth.db` if you run `<public service>`; keep a copy of its
    `/data/auth` volume.
+
+**After every publication of `brain-gateway`, and after a rollback:** wait until it is
+`healthy`, then restart every gateway in front of it, and reconnect the client. A gateway
+reads the tool descriptions and schemas once, when it starts, and does not start while the
+Brain is down. Without this, a new field such as `index_notice` arrives, but the
+assistant does not get its explanation.
 
 **Steps.**
 
 1. Redeploy the saved image tag or commit, or start the saved compose file, for
-   the service that broke. Roll back one service at a time.
+   the service that broke. Roll back one service at a time. When going back to an image
+   from before [ADR 027](adr/027-serve-without-invalid-records.md), try it on the current
+   records first ([section 5](#5-some-records-are-out-of-search)): an invalid record can
+   stop it from starting, or leave records out of search **without any notice**.
 2. Do not delete volumes. The data repository and `/data/uploads` stay as they are.
    So do the volumes kept from `brain-public` and `brain-private`. Going back to
    `brain-public` needs its `/data/auth`.
@@ -369,7 +381,64 @@ exists only in the damaged folder. Recover those commits from that folder (step
    ([ADR 009](adr/009-public-code-private-data.md)). The backup is its only
    second copy; take a fresh backup after the restore.
 
-## 5. Lessons learned
+## 5. Some records are out of search
+
+**How you notice.** The assistant repeats a notice: some records are out of search,
+something is stored outside the known folders, or search is out of date. The log of
+`brain-gateway` has one of these lines, with codes and counts only
+([ADR 027](adr/027-serve-without-invalid-records.md)):
+
+| Line | Meaning |
+|---|---|
+| `INDEX_NOTES_SKIPPED` | These records are invalid and out of search. The others work |
+| `INDEX_MASS_INVALID` | More invalid records than valid ones. The previous index is serving. Suspect a wrong folder or a format change before the records |
+| `INDEX_REBUILD_FAILED: unreadable_folder` | A folder cannot be listed. Check that the records belong to uid 10001 |
+| `INDEX_REBUILD_FAILED: <class name>` | Any other failure, for example no space on the disk |
+| `SERVING_PREVIOUS_INDEX` | The rebuild at start failed. The service tries again by itself |
+
+Until it is fixed, do not trust an empty answer. A training restriction can be among the
+records left out.
+
+**Count them.** In a disposable container, without network and with the records mounted
+read-only. It prints counts and codes, never a name:
+
+```
+docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  --user 10001:10001 --mount type=bind,src=<data repository>,dst=/data/records,readonly \
+  <image> personal-brain validate --records /data/records
+```
+
+- Require the line `valid: N  invalid: M`, with a plausible total. Without that line the
+  program failed, and there is no count.
+- Before a publication, run it with the new image. An older one does not report every date
+  that does not exist, and counts one file less for each repeated id.
+
+**Fix them.** On your own computer, in your copy of the records: `personal-brain validate
+--records <folder> --show-paths` names the files. Do not run it on the server, because the
+names would reach its logs. A repeated id is usually a copy of a file: delete the copy, or
+give it another id. Then commit the fix in the data repository.
+
+**When the notice goes away.** At the next rebuild that works: within 30 seconds of the
+commit, on the next call, or right after a write from the chat or a restart. Fixing the
+file without a commit does not trigger a rebuild.
+
+**Try an older image before going back to it.** Same container, with this command:
+
+```
+<older image> personal-brain build --records /data/records --db /tmp/i.db --semantic on
+```
+
+| Output | The older image |
+|---|---|
+| `indexed N records` | Starts normally |
+| `BUILD_FAILED` | Starts only if the volume has an index, and serves it without new records. If it is from before ADR 027, it says nothing about what is missing |
+| Exit code 1 and neither line | Does not start |
+| Exit code 125 to 127, or 137 | Nothing about the records: a Docker or command error, or a process killed for lack of memory |
+
+In the second and third cases, keep the new version running if it still works, fix the
+records and try again.
+
+## 6. Lessons learned
 
 - **Never run `git` as root in the data repository.** Even a read can rewrite the
   index and leave files owned by root, which the service (uid 10001) can then no

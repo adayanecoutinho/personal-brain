@@ -49,6 +49,7 @@ jobs:
 
   container:
     # Builds the image, runs it on fictional records and checks that query terms never reach the logs.
+    # The last step runs it as in production: gateway mode, hardened, with a signed write.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +107,51 @@ jobs:
           docker run --rm -v pb-auth-ci:/data/auth --entrypoint sh personal-brain:ci \
             -c 'touch /data/auth/probe && test "$(stat -c %u /data/auth)" = 10001'
           docker volume rm pb-auth-ci
+      - name: Production mode, signed write on fictional records (ADR 021)
+        # The options of docker-compose.example.yml plus the hardening used in production.
+        # The key and the pepper are made here, masked, and die with the job.
+        shell: bash
+        run: |
+          trap 'code=$?; [ "$code" -eq 0 ] || docker logs pb-gateway || true; exit "$code"' EXIT
+          cp -r examples/records /tmp/records
+          git -C /tmp/records init -q
+          git -C /tmp/records add -A
+          git -C /tmp/records -c user.name=ci -c user.email=ci@example.invalid commit -qm base
+          sudo chown -R 10001:10001 /tmp/records
+
+          BRAIN_GATEWAY_HMAC_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+          echo "::add-mask::$BRAIN_GATEWAY_HMAC_KEY"
+          BRAIN_UPLOADS_PEPPER=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+          echo "::add-mask::$BRAIN_UPLOADS_PEPPER"
+          export BRAIN_GATEWAY_HMAC_KEY BRAIN_UPLOADS_PEPPER
+
+          docker run -d --name pb-gateway --no-healthcheck -p 127.0.0.1:8002:8000 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            --user 10001:10001 \
+            -e BRAIN_GATEWAY_HMAC_KEY -e BRAIN_UPLOADS_PEPPER \
+            -e BRAIN_MCP_ALLOWED_HOSTS=127.0.0.1:8002 -e FORWARDED_ALLOW_IPS=127.0.0.1 \
+            -v /tmp/records:/data/records -v pb-gateway-index:/data/index \
+            -v pb-gateway-uploads:/data/uploads personal-brain:ci \
+            personal-brain serve --transport http --gateway --host 0.0.0.0 --port 8000 \
+            --records /data/records --db /data/index/index.db --writable \
+            --uploads /data/uploads --public-url https://files.example.invalid --semantic on
+
+          # 401 without an assertion and with another key, then a signed add_entry and a search.
+          id=$(uv run python scripts/ci_gateway_probe.py http://127.0.0.1:8002/mcp)
+          test -n "$id"
+          test "$(docker exec pb-gateway git -C /data/records log -1 --format=%s)" = "add $id" \
+            || { echo "the write is not the last commit"; exit 1; }
+          echo "ok: the write is the last commit"
+
+          docker logs pb-gateway > /tmp/pb-gateway.log 2>&1
+          grep -q "semantic: on" /tmp/pb-gateway.log  # the log is not empty
+          # Only exit code 1, no match, passes: an error in grep must not look like a clean log.
+          found=0
+          grep -qiF -e zebrafish -e "$BRAIN_GATEWAY_HMAC_KEY" -e "$BRAIN_UPLOADS_PEPPER" \
+            /tmp/pb-gateway.log || found=$?
+          test "$found" -eq 1 \
+            || { echo "record content or a secret in the log, or grep failed ($found)"; exit 1; }
+          echo "ok: no record content or secret in the log"
 
   secret-scan:
     runs-on: ubuntu-latest

@@ -41,6 +41,7 @@ ADR 012 made validation all-or-nothing: one invalid record, and the index does n
 **If there are more invalid records than valid ones, the index is not replaced.** The previous one keeps serving, with the out-of-date notice. Without a previous index, the server does not start. This guards against a wrong folder or a format change that breaks most records at once.
 
 - **The count is per file and covers the whole repository.** Invalid means any fatal error, every file of a repeated id, and files outside the known folders.
+- **Every client gets the out-of-date sentence,** even when all the invalid records are in one domain that the client cannot read. The index is old for everyone. The sentence has no count and does not say which domain.
 - **A tie replaces the index.** An empty folder is still a valid, empty memory.
 - **Writes are still allowed.** The answer says that the change was saved and that search does not show it yet.
 - **The log has its own line,** `INDEX_MASS_INVALID`, with the two counts, so the guard is not confused with a common failure.

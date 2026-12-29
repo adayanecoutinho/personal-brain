@@ -216,5 +216,5 @@ Do these steps before the gateway steps. The studies client must not exist befor
 ### Rollback
 
 - Studies: remove the studies client on the gateway. The records already written stay in the data repository, under `studies/`, and are only readable with a studies scope.
-- Attachments: section 7. Stopping `brain-gateway` also takes its file routes down, and no other service in production serves originals.
-- Do not roll back to an image from before ADR 023 once a studies note exists: it reports every file under `studies/` as an invalid record. Roll back by removing the client or stopping `brain-gateway`, not by downgrading the Brain.
+- Attachments: section 7. Taking `brain-gateway` down also takes its file routes down, and no other service in production serves originals.
+- Do not roll back to an image from before ADR 023 once a studies note exists: it reports every file under `studies/` as an invalid record. Roll back by removing the client or taking `brain-gateway` down (section 7), not by downgrading the Brain.

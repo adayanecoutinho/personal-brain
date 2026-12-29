@@ -77,7 +77,8 @@ curl -s -o /dev/null -w '%{http_code}\n' <gateway health URL>
    The logs hold events only, never content.
 5. From the internal network, a `POST /mcp` to `brain-gateway` without the assertion
    must answer `401` ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)). A `200`
-   means the identity check is not running: **stop the service at once.**
+   means the identity check is not running: **take the service down at once**, with the
+   command in [rolling back the gateway backend](#rolling-back-the-gateway-backend).
 6. If a container is unhealthy after a publication, roll back
    ([section 3](#3-rolling-back-a-publication)) instead of restarting in a loop.
 7. After the fix, wait for the next call of the monitor (at most 5 minutes). It
@@ -186,7 +187,21 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
 4. Do it outside the backup windows.
 5. Count the invalid records with the **new** image, and try the image that is running now
    on the current records ([section 5](#5-some-records-are-out-of-search)). The first
-   tells what will leave search. The second tells whether a rollback is possible.
+   tells what will leave search. The second tells whether a rollback is possible. **Do not
+   publish if:**
+   - `valid` plus `invalid` is not the number of records, which this prints:
+
+     ```
+     find <data repository> -name '*.md' -not -path '<data repository>/.git/*' \
+       -not -path '<data repository>/*/attachments/*' | wc -l
+     ```
+
+   - `invalid` is greater than `valid`: the new version would not replace the index;
+   - `invalid` is not `0` and the owner has not seen which records they are, with
+     `--show-paths` on the copy in her computer (section 5, step 2). A training restriction
+     or an important health record can be one of them: fix it first. Do not copy the names
+     anywhere;
+   - the running image does not end the `build` with `indexed N records`.
 6. If the new version changes `uploads.db`, read its ADR for downgrade notes first.
    The same goes for `auth.db` if you run `<public service>`; keep a copy of its
    `/data/auth` volume.
@@ -196,6 +211,21 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
 reads the tool descriptions and schemas once, when it starts, and does not start while the
 Brain is down. Without this, a new field such as `index_notice` arrives, but the
 assistant does not get its explanation.
+
+`healthy` does not prove that the index is new. Read these lines of the log:
+
+```
+docker logs <container> 2>&1 | grep -E '^(indexed |INDEX_|SERVING_PREVIOUS_INDEX|BUILD_FAILED)'
+```
+
+**Roll back, or find the cause before going on, if:**
+
+- there is no `indexed N records`, or N is not the `valid` counted before, plus the records
+  saved since then;
+- there is `SERVING_PREVIOUS_INDEX`, `INDEX_MASS_INVALID` or `INDEX_REBUILD_FAILED`
+  ([section 5](#5-some-records-are-out-of-search) says what each one means);
+- after the client is reconnected, the description of the search tool does not mention
+  `index_notice`. An image from before ADR 027 never does.
 
 **Steps.**
 
@@ -231,7 +261,7 @@ and download link of this service at once.
 - **How you notice.** Brain tools fail through the gateway connector, the
   container is unhealthy, or a `POST /mcp` without the assertion, from the
   internal network, does not answer `401`. A `200` there means the identity check
-  is not running: stop the service at once.
+  is not running: take the service down at once, with the command below.
 - **Steps.** Remove its container with
   `docker compose rm --stop --force brain-gateway`, then remove or disable the Brain
   backend on the gateway side. Do not use `docker compose stop`: a stopped container
@@ -315,13 +345,15 @@ repository stops at the snapshot. Every record written in production after it
 exists only in the damaged folder. Recover those commits from that folder (step
 6) before any service writes again.
 
-1. Stop all the writers: `brain-gateway` when it runs with `--writable`, and
-   `<public service>` if it was brought back. A writer left running keeps
+1. Take down all the writers: `brain-gateway` when it runs with `--writable`, and
+   `<public service>` if it was brought back. Use
+   `docker compose rm --stop --force <service>`, for the reason given in
+   [rolling back the gateway backend](#rolling-back-the-gateway-backend). A writer left running keeps
    committing. The write lock does not protect a restore: it lives inside the
    `.git` folder that is being replaced, and the commands below do not take it.
    Confirm with
-   `docker ps` that they are stopped before step 2, and keep them stopped until
-   step 8. Stopping `brain-gateway` also cuts its open upload and download links.
+   `docker ps -a` that they are gone before step 2, and keep them down until
+   step 8. Taking `brain-gateway` down also cuts its open upload and download links.
    A `brain-gateway` without `--writable` mounts the repository read-only and can
    stay up until step 8.
 2. Move the damaged folder aside to `<moved-aside folder>`. Do not delete it
@@ -379,7 +411,8 @@ exists only in the damaged folder. Recover those commits from that folder (step
      repository is a folder on the host, a service that stayed up may still follow
      the folder that was moved aside; a restart is harmless for a read-only service.
      The index is rebuilt on start. Wait until they are `healthy`.
-   - Start the writers stopped in step 1.
+   - Create the writers removed in step 1 again: `docker compose up -d <service>`, or a
+     redeploy.
    - Check `POST /mcp` without the assertion (`401`) on `brain-gateway` from the
      internal network ([deploy-gateway.md](deploy-gateway.md#3-healthcheck)), and
      that every service is `healthy`.
@@ -503,17 +536,17 @@ typed or logged on the server.
 
    ```
    as_service git -c gc.auto=0 -c maintenance.auto=false -C <data repository> \
-     fetch --quiet <temporary folder>/fix.bundle HEAD
+     fetch --quiet <temporary folder>/fix.bundle HEAD &&
    as_service flock -w 60 <data repository>/.git/personal-brain-write.lock \
      git -c gc.auto=0 -c maintenance.auto=false -C <data repository> \
      merge --ff-only --quiet FETCH_HEAD
    ```
 
-   If a command fails, nothing in the records changed:
+   The merge runs only if the `fetch` worked. If one of them fails, no commit entered the
+   data repository:
 
-   - **Exit code 1 and no message:** the lock was busy for 60 seconds. Run the second command
-     again.
-   - **"Not possible to fast-forward", or the bundle "lacks prerequisite commits":** a record
+   - **Exit code 1 and no message:** the lock was busy for 60 seconds. Run both again.
+   - **"Not possible to fast-forward", or "lacks these prerequisite commits":** a record
      was written after step 1. Start again from step 1, delete the old `<copy>` before the
      `clone`, and make the same fixes.
    - **"Your local changes" or "untracked working tree files" would be overwritten:** a file
@@ -521,6 +554,10 @@ typed or logged on the server.
      the terminal: do not copy it anywhere. Commit the pending changes with the last command
      of this section's "When the copy looks healthy", then start again from step 1 in the
      same way.
+   - **"Permission denied":** the service user cannot write to some folder or file. The merge
+     may have changed other files before it stopped, without a commit. Git shows names here
+     too. Run the `chown` and the `chmod` of "When the copy looks healthy", then the commit of
+     the pending changes, and start again from step 1 in the same way.
 5. Check. The first two commands must print `0`, and the count must say `invalid: 0`:
 
    ```
@@ -552,7 +589,9 @@ as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
 
   ```
   as_service flock -w 60 <data repository>/.git/personal-brain-write.lock sh -c \
-    'git -C "$1" add --all && git -C "$1" commit --quiet -m "commit pending changes"' sh <data repository>
+    'git -C "$1" add --all &&
+     git -c gc.auto=0 -c maintenance.auto=false -C "$1" commit --quiet -m "commit pending changes"' \
+    sh <data repository>
   ```
 
 **When the notice goes away.** At the next rebuild that works: within 30 seconds of the

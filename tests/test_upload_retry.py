@@ -7,7 +7,7 @@ import re
 import threading
 
 import pytest
-from test_attachments import PDF, _call, _setup, _upload
+from test_attachments import PDF, _call, _setup
 from test_hardening import (
     BOUNDARY,
     CLOSING,
@@ -16,7 +16,7 @@ from test_hardening import (
     _asgi_scope,
     _incoming,
 )
-from writehelpers import PEPPER, PUBLIC_URL, entry
+from writehelpers import PEPPER, PUBLIC_URL
 
 from personal_brain import events
 from personal_brain.auth.app import wrap_app
@@ -236,14 +236,6 @@ def test_an_old_database_gets_the_new_columns(tmp_path):
         assert {"receiving_since", "attempts"} <= columns
         assert check.execute("SELECT attempts FROM upload_links").fetchone() == (0,)
     assert store.pending_count("s") == 1
-
-
-def test_the_whole_upload_still_works_through_the_chat_flow(tmp_path):
-    server, http, store, _clock, path, upload_id = _link(tmp_path)
-    assert _upload(http, PUBLIC_URL + path, PDF).status_code == 200
-    assert store.staged(upload_id, "health", str(10000001)).media_type == "application/pdf"
-    added = _call(server, "add_entry", {**entry(), "attachments": [upload_id]})
-    assert "id" in added and "error" not in added
 
 
 # --- eighth review: an old try must not touch the new one ------------------------------------------

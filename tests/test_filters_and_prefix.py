@@ -57,10 +57,6 @@ def test_filter_only_search_lists_newest_first(db):
     assert dates == sorted(dates, reverse=True)
 
 
-def test_no_words_and_no_filter_returns_nothing(db):
-    assert search(db, "   ") == []
-
-
 def test_status_filter(db):
     results = search(db, "", limit=20, review_status="pending")
     assert results and {r["review_status"] for r in results} == {"pending"}

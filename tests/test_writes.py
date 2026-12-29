@@ -247,12 +247,6 @@ def test_deployment_domains_cap_writes(tmp_path):
 # --- tools registration --------------------------------------------------------
 
 
-def test_without_writable_the_write_tools_do_not_exist(db):
-    server = create_server(db)
-    names = sorted(tool.name for tool in asyncio.run(server.list_tools()))
-    assert names == ["open_items", "read_entry", "search"]
-
-
 def test_with_a_writer_only_the_listed_tools_exist(tmp_path):
     writer, _root, _repo, db = make_writer(tmp_path)
     server = create_server(db, writer=writer)

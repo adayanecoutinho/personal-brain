@@ -429,29 +429,6 @@ def _form_action(csp: str) -> list[str]:
     raise AssertionError(f"no form-action in {csp!r}")
 
 
-def test_consent_page_csp_allows_pending_redirect_origin(tmp_path, db):
-    http, provider, _, _ = _client_app(tmp_path, db)
-    client_id, _secret = _register_client(provider)
-    _verifier, challenge = _pkce()
-    github_state = _authorize(http, client_id, challenge, "brain:training:read")
-    consent = http.get(
-        "/oauth/github/callback",
-        params={"state": github_state, "code": "gh-code-1"},
-        follow_redirects=False,
-    )
-    assert consent.status_code == 200
-    csp = consent.headers["content-security-policy"]
-    assert "form-action 'self' https://claude.ai" in csp
-    assert _form_action(csp) == ["'self'", "https://claude.ai"]
-
-
-def test_denied_page_csp_keeps_form_action_self(tmp_path, db):
-    http, _, _, _ = _client_app(tmp_path, db)
-    denied = http.get("/oauth/github/callback", params={"state": "missing", "code": "x"})
-    assert denied.status_code == 403
-    assert _form_action(denied.headers["content-security-policy"]) == ["'self'"]
-
-
 def test_consent_csp_origin_strips_path_and_query(tmp_path, db):
     http, provider, _, _ = _client_app(tmp_path, db)
     redirect = "https://claude.ai/api/mcp/auth_callback?foo=bar"
@@ -1092,13 +1069,6 @@ def test_malformed_basic_header_is_refused(tmp_path, db):
     )
     assert response.status_code == 401
     assert response.json()["error"] == "invalid_client"
-
-
-def test_client_secret_post_still_works(tmp_path, db):
-    http, provider, _, _ = _client_app(tmp_path, db)
-    tokens = _full_login(http, provider)  # the code exchange already uses the post form
-    response = _form_post(http, "/token", _refresh_body(tokens, tokens["refresh_token"]))
-    assert response.status_code == 200, response.text
 
 
 @pytest.mark.parametrize("path", ["/token", "/revoke"])

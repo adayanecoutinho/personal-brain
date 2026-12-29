@@ -6,7 +6,7 @@ What is measured, what it costs, and what is not measured. "In CI" means on ever
 
 | Check | Result | Source |
 |---|---|---|
-| Automated tests | 542 passed | CI run on commit `ba97aa9`, 21 December 2026 |
+| Automated tests | 1340 passed | CI run of the pull request "remove nine repeated tests", 29 December 2026 |
 | Retrieval, keyword and hybrid | 34/34 required cases, 0 scope violations, MRR 0.981 in both modes | [eval/results.fictional.md](../eval/results.fictional.md) |
 | Paraphrases, keyword → hybrid | Portuguese 0/8 → 8/8, English 0/3 → 1/3 | [eval/results.fictional.md](../eval/results.fictional.md) |
 | Answer evidence, level 1 | 10/10 required questions with keyword search, 13/13 with hybrid | [eval/results.fictional.md](../eval/results.fictional.md) |

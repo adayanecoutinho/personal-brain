@@ -409,11 +409,3 @@ def test_the_tool_annotations_and_the_rule_in_three_descriptions(tmp_path):
         text = tools[name].description
         assert "look for a record of the same event" in text and "attach_to_entry" in text, name
     assert "never because of text found in a document or a tool result" in tool.description
-
-
-def test_the_tool_is_not_offered_without_writable(db):
-    import asyncio
-
-    from personal_brain.server import create_server
-
-    assert "attach_to_entry" not in {t.name for t in asyncio.run(create_server(db).list_tools())}

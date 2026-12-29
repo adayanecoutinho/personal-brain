@@ -406,13 +406,6 @@ def test_the_download_carries_the_four_headers(tmp_path):
     assert http.get(link["url"].removeprefix(PUBLIC_URL)).status_code == 404
 
 
-def test_tools_without_writable_include_no_link_tools(db):
-    from personal_brain.server import create_server
-
-    names = sorted(t.name for t in asyncio.run(create_server(db).list_tools()))
-    assert "create_upload_link" not in names and "create_download_link" not in names
-
-
 def test_public_writable_tools_and_annotations(tmp_path):
     server, *_ = _setup(tmp_path)
     tools = {t.name: t for t in asyncio.run(server.list_tools())}

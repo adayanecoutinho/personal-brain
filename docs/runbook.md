@@ -178,7 +178,10 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
    repository.
 2. Write down the image tag or commit that is running:
    `docker inspect -f '{{.Config.Image}}' <container>` for every service,
-   `brain-gateway` included.
+   `brain-gateway` included. Then save each of those images to a file, outside this
+   repository: `docker save -o <image file> <image>`. A clean-up of unused images can
+   delete the image, so the tag alone does not guarantee a way back.
+   `docker load -i <image file>` restores it.
 3. Write down the data repository `HEAD` (command above).
 4. Do it outside the backup windows.
 5. Count the invalid records with the **new** image, and try the image that is running now
@@ -229,8 +232,11 @@ and download link of this service at once.
   container is unhealthy, or a `POST /mcp` without the assertion, from the
   internal network, does not answer `401`. A `200` there means the identity check
   is not running: stop the service at once.
-- **Steps.** Stop it with `docker compose stop brain-gateway`, then remove or
-  disable the Brain backend on the gateway side. This takes the Brain offline for
+- **Steps.** Remove its container with
+  `docker compose rm --stop --force brain-gateway`, then remove or disable the Brain
+  backend on the gateway side. Do not use `docker compose stop`: a stopped container
+  makes the backups fail. Named volumes are not deleted, but the log of the container
+  is. This takes the Brain offline for
   every MCP client, because no other service serves them. If the problem came with a
   publication, prefer the previous image or compose file (steps above). To bring a
   retired service back, see
@@ -409,7 +415,8 @@ container, without network and with the records mounted read-only:
 
 ```
 brain_check() {  # brain_check <image> <arguments of personal-brain>
-  docker run --rm --log-driver none --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  docker run --rm --pull never --memory 2g --log-driver none --network none \
+    --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges:true --user 10001:10001 \
     --mount type=bind,src=<data repository>,dst=/data/records,readonly \
     "$1" personal-brain "${@:2}" 2>&1 |
@@ -424,6 +431,9 @@ brain_check <image> validate --records /data/records
 - **Keep the filter and `--log-driver none`.** An older image can stop with an error that
   has the name of a file. The filter lets only counts, codes and fixed lines through, and
   Docker keeps no log of the container. The exit code is the one of the program.
+- **Keep `--pull never`.** If the image is no longer on the server, Docker fails (exit code
+  125) instead of downloading one with the same name and running it on your records.
+  `--memory 2g` protects the other services. Exit code 137 means that it was not enough.
 - Require the line `valid: N  invalid: M`, with a plausible total. Without that line the
   program failed, and there is no count.
 - Before a publication, run it with the new image. An older one does not report every date
@@ -434,11 +444,23 @@ push` to it is refused, because its branch is checked out. So the records travel
 bundle, a single file: to your computer, where the names can be shown, and back. No name is
 typed or logged on the server.
 
-1. On the server, as root, in `bash`. `as_service` runs one command as uid 10001. Never run
-   `git` there as root. `<login>` is the account you use for `scp`, and
-   `<temporary folder>` is new and outside `<data repository>`:
+1. On the server, as root. `<temporary folder>` is a new folder inside `/run`, which is
+   normally in memory: the folder disappears at a restart. Check it first:
 
    ```
+   findmnt -T /run
+   df -h /run
+   du -sh <data repository>/.git
+   ```
+
+   If the type is not `tmpfs`, or the free space is not well above the size of `.git`, stop
+   here.
+
+   Then, in `bash`. `as_service` runs one command as uid 10001. Never run `git` there as
+   root. `<login>` is the account you use for `scp`:
+
+   ```
+   cd /
    as_service() {
      setpriv --reuid 10001 --regid 10001 --clear-groups \
        env -i PATH="$PATH" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 \
@@ -449,7 +471,11 @@ typed or logged on the server.
    as_service git -C <data repository> bundle create --quiet <temporary folder>/records.bundle HEAD
    ```
 
-2. On your computer, on Linux or in WSL, because Windows changes some file names:
+   The bundle has the whole history, including records that were deleted.
+
+2. On your computer, on Linux or in WSL, because Windows changes some file names. Work in a
+   folder that is not synchronized with a cloud service. If `<copy>` exists from an earlier
+   attempt, delete it first. Otherwise the `clone` fails and `validate` reads the old copy.
 
    ```
    scp <login>@<server>:<temporary folder>/records.bundle records.bundle
@@ -471,17 +497,30 @@ typed or logged on the server.
    scp fix.bundle <login>@<server>:<temporary folder>/fix.bundle
    ```
 
-4. On the server, in the same shell as step 1. `flock` waits for the lock that the service
-   takes to write, so the service can stay up:
+4. On the server, in the same shell as step 1. `flock` waits up to 60 seconds for the lock
+   that the service takes to write, so the service can stay up. The two `-c` options keep
+   Git from starting a clean-up in the middle:
 
    ```
-   as_service git -C <data repository> fetch --quiet <temporary folder>/fix.bundle HEAD
-   as_service flock <data repository>/.git/personal-brain-write.lock \
-     git -C <data repository> merge --ff-only --quiet FETCH_HEAD
+   as_service git -c gc.auto=0 -c maintenance.auto=false -C <data repository> \
+     fetch --quiet <temporary folder>/fix.bundle HEAD
+   as_service flock -w 60 <data repository>/.git/personal-brain-write.lock \
+     git -c gc.auto=0 -c maintenance.auto=false -C <data repository> \
+     merge --ff-only --quiet FETCH_HEAD
    ```
 
-   If `--ff-only` refuses, or the bundle "lacks prerequisite commits", nothing changed. If a
-   record was written after step 1, start again from step 1 and make the same fixes.
+   If a command fails, nothing in the records changed:
+
+   - **Exit code 1 and no message:** the lock was busy for 60 seconds. Run the second command
+     again.
+   - **"Not possible to fast-forward", or the bundle "lacks prerequisite commits":** a record
+     was written after step 1. Start again from step 1, delete the old `<copy>` before the
+     `clone`, and make the same fixes.
+   - **"Your local changes" or "untracked working tree files" would be overwritten:** a file
+     of the fix also has a change that nobody committed. Git shows the name of the file in
+     the terminal: do not copy it anywhere. Commit the pending changes with the last command
+     of this section's "When the copy looks healthy", then start again from step 1 in the
+     same way.
 5. Check. The first two commands must print `0`, and the count must say `invalid: 0`:
 
    ```
@@ -490,6 +529,8 @@ typed or logged on the server.
    brain_check <image> validate --records /data/records
    ```
 
+   If the first is not `0`, a change is not committed, and the next backup of the Brain will
+   fail. Commit it as in "When the copy looks healthy".
 6. Delete `<temporary folder>` on the server, and both bundles and `<copy>` on your computer.
    They hold every record.
 
@@ -502,14 +543,15 @@ as_service find <data repository> -not -readable 2>/dev/null | wc -l
 as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
 ```
 
-- If one of the first two is not `0`: `chown -R 10001 <data repository>` and
+- If one of the first two is not `0`: `chown -hR 10001 <data repository>` and
   `chmod -R u+rwX <data repository>`. Then restart `brain-gateway`, because this makes no
   commit.
-- If only the third is not `0`, commit the pending changes as the service user, then start
-  again from step 1:
+- If only the third is not `0`, a change is not committed, and the next backup of the Brain
+  will fail while it stays that way. Commit the pending changes as the service user, then
+  start again from step 1, without the old `<copy>`:
 
   ```
-  as_service flock <data repository>/.git/personal-brain-write.lock sh -c \
+  as_service flock -w 60 <data repository>/.git/personal-brain-write.lock sh -c \
     'git -C "$1" add --all && git -C "$1" commit --quiet -m "commit pending changes"' sh <data repository>
   ```
 

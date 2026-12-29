@@ -89,7 +89,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 | `401` | healthy |
 | `400` | the body was not one JSON-RPC message |
 | `405` | the request was not a `POST` |
-| `200` | **stop.** The identity check is not running. Stop `brain-gateway` |
+| `200` | **stop.** The identity check is not running. Take `brain-gateway` down (section 7) |
 | no answer | the container is down, or the caller is not on the internal network |
 
 ## 4. Writes through the gateway
@@ -150,7 +150,7 @@ Originals can go through the gateway ([ADR 022](adr/022-attachments-through-the-
 
 Uploads are bound to the assertion `sub`. A link created through one gateway client is claimed only with the same `sub`.
 
-A link lives 10 minutes and a staged file 30 minutes. `personal-brain auth revoke-all` does not apply here, because this service has no auth database. To cut every link at once, stop `brain-gateway`.
+A link lives 10 minutes and a staged file 30 minutes. `personal-brain auth revoke-all` does not apply here, because this service has no auth database. To cut every link at once, take `brain-gateway` down (section 7).
 
 ## 6. Key rotation
 
@@ -161,13 +161,13 @@ A link lives 10 minutes and a staged file 30 minutes. `personal-brain auth revok
 
 ## 7. Rollback
 
-Stop `brain-gateway`:
+Remove the container of `brain-gateway`. Do not use `docker compose stop`: a stopped container makes the backups fail.
 
 ```
-docker compose stop brain-gateway
+docker compose rm --stop --force brain-gateway
 ```
 
-This takes the Brain offline for every MCP client, because no other service runs in production. To bring a retired service back, follow [ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back). Stopping `brain-gateway` also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
+This takes the Brain offline for every MCP client, because no other service runs in production. To bring a retired service back, follow [ADR 026](adr/026-retire-brain-public-and-brain-private.md#going-back). This also takes its file routes down. The proxy then answers an error for `<BRAIN_FILES_HOST>`. On the gateway side, remove or disable the Brain backend so its tools are not listed. No named volume is deleted. The data repository keeps every commit, including the ones written through the gateway.
 
 ## 8. The studies domain and attachments together (ADR 022 and ADR 023)
 

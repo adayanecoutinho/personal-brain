@@ -201,7 +201,10 @@ GIT_OPTIONAL_LOCKS=0 git -C <data repository> rev-parse HEAD
      `--show-paths` on the copy in her computer (section 5, step 2). A training restriction
      or an important health record can be one of them: fix it first. Do not copy the names
      anywhere;
-   - the running image does not end the `build` with `indexed N records`.
+   - the running image is from before [ADR 027](adr/027-serve-without-invalid-records.md)
+     and does not end the `build` with `indexed N records`. For an image that has ADR 027,
+     the counts above are enough: its `build` fails with a single invalid record, but its
+     `serve` starts.
 6. If the new version changes `uploads.db`, read its ADR for downgrade notes first.
    The same goes for `auth.db` if you run `<public service>`; keep a copy of its
    `/data/auth` volume.
@@ -598,7 +601,9 @@ as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
 commit, on the next call, or right after a write from the chat or a restart. Fixing a file
 without a commit does not trigger a rebuild.
 
-**Try an older image before going back to it.** With the function above:
+**Try an image from before ADR 027 before going back to it.** An image that has ADR 027 does
+not need this: it starts with the valid records, unless there are more invalid ones than
+valid ones and no previous index. With the function above:
 
 ```
 brain_check <older image> build --records /data/records --db /tmp/i.db --semantic on
@@ -607,7 +612,7 @@ brain_check <older image> build --records /data/records --db /tmp/i.db --semanti
 | Output | The older image |
 |---|---|
 | `indexed N records` | Starts normally |
-| `BUILD_FAILED` | Starts only if the volume has an index, and serves it without new records. If it is from before ADR 027, it says nothing about what is missing |
+| `BUILD_FAILED` | Starts only if the volume has an index, and serves it without new records. It says nothing about what is missing |
 | Exit code 1 and neither of those lines, often with no line at all | Does not start |
 | Exit code 125 to 127, or 137 | Nothing about the records: a Docker or command error, or a process killed for lack of memory |
 

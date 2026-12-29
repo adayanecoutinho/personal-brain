@@ -169,6 +169,7 @@ With `--semantic off` (the default) the dotted paths do not exist: no model is l
 |---|---|---|
 | Data repository | Source of truth. Every change is a commit: history, audit trail and revert for free. | [ADR 002](docs/adr/002-git-repository-as-source-of-truth.md) |
 | `records.py` | Parses Markdown + YAML records and rejects anything invalid before it reaches the index. | [ADR 004](docs/adr/004-markdown-yaml-records.md) |
+| `notice.py` | Writes the notice that says how many records search is missing, within the domains the caller may read. | [ADR 027](docs/adr/027-serve-without-invalid-records.md) |
 | `index.py` | Builds a fresh SQLite FTS5 index and swaps it in atomically. | [ADR 003](docs/adr/003-sqlite-fts5-index.md) |
 | `search.py` | Read-only queries. User input is tokenized and quoted, so it can never be FTS5 syntax. With `--semantic on`, vector results fill the slots the keyword results leave, above a similarity floor (0.848). | [ADR 003](docs/adr/003-sqlite-fts5-index.md), [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
 | `semantic.py` | Only with `--semantic on` (on `serve`, `build` and `eval`; off by default). Runs `multilingual-e5-small` on CPU from a local directory inside the image, never from the network. The vectors go into a `records_vec` table of `index.db`, swapped in with the text. `embeddings.db`, next to the index, caches them by record sha256, so a rebuild embeds only new or changed records. Both are derived: outside git and the backup, and recreated from the records. | [ADR 024](docs/adr/024-hybrid-search-and-answer-evaluation.md) |
@@ -304,9 +305,18 @@ sequenceDiagram
 
 ### Rebuild
 
-A rebuild loads and validates every record first. If any record is invalid, nothing is written and the current index keeps serving. On success, the new index is written to a temporary file and moved over the old one with `os.replace`, which is atomic on the same filesystem.
+A rebuild loads and validates every record first. What happens with an invalid one depends on the command ([ADR 027](docs/adr/027-serve-without-invalid-records.md)):
 
-A failed rebuild at start leaves `BUILD_FAILED` in the log. The service then keeps serving the previous index (`SERVING_PREVIOUS_INDEX`), or does not start if there is none. When a new commit triggers the rebuild, an invalid record leaves no line in the log.
+- **`serve`** indexes the valid records and leaves the invalid ones out, together with every record of a repeated id. The index keeps how many were left out, per domain and error code, never a name.
+- **`build`** and **`validate`** stay strict: any invalid record is a failure, and `build` does not touch the index.
+
+`serve` keeps the current index in three cases: there are more invalid records than valid ones, a folder cannot be listed, or the rebuild fails for any other reason. It then tries again on a later call, at most once every 30 seconds.
+
+On success, the new index is written to a temporary file and moved over the old one with `os.replace`, which is atomic on the same filesystem.
+
+When search is missing something, the answers that could hide it carry `index_notice`: next to `result` in `search` and `open_items`, and as one more field in the other tools. It says how many records the caller could read are out of search, or that search is out of date, and never which ones.
+
+A failed rebuild at start leaves `BUILD_FAILED` in the log. The service then keeps serving the previous index (`SERVING_PREVIOUS_INDEX`), or does not start if there is none. While running, the log has one line per change, with codes and counts only: `INDEX_NOTES_SKIPPED` for the records left out, `INDEX_MASS_INVALID` when most are invalid, and `INDEX_REBUILD_FAILED` for any other failure.
 
 ### Capture
 
@@ -360,7 +370,7 @@ How a write happens ([ADR 017](docs/adr/017-writes-from-chat.md), [ADR 018](docs
 | Validate fields | `writes.py` | Lists of ADR 011, real calendar dates in the three precisions of ADR 004 (an unknown date is refused), one-line title up to 120 characters, body up to 20 KB, one-line `source` up to 200 characters, at most 5 originals |
 | Build the file | `writes.py` | The server makes the id (`<date>-<slug>-<4 random>`) and the path (`<domain>/<event type folder>/<id>.md`). The front matter comes from `yaml.safe_dump`; `review_status: pending` is always set by the server; the input `source` is stored as `origin`, because `source` already means the file path in every result. The text must pass `parse_record` and read back the same fields |
 | Commit | `gitrepo.py` | A lock file inside the repository's `.git` folder serializes writers. `git` runs with fixed arguments, no shell, no global or system config, no hooks, author `Personal Brain <brain@localhost>`, message `add <id>` or `confirm <id>`. A failed commit removes the new files and restores a confirmed file |
-| Index | `refresh.py` | The writer rebuilds its index after each commit. Every running service compares HEAD with the indexed HEAD at most every 30 seconds, on the next tool call, and rebuilds when it moved. A rebuild that fails keeps the previous index |
+| Index | `refresh.py` | The writer rebuilds its index after each commit. Every running service compares HEAD with the indexed HEAD at most every 30 seconds, on the next tool call, and rebuilds when it moved. Invalid records are left out. A rebuild that fails keeps the previous index, and the answer says that the change is saved but not in search yet |
 | Originals | `uploads.py`, `attachment_routes.py` | Link tokens stored as HMAC digests in `/data/uploads/uploads.db` (not in `auth.db`). The multipart body is parsed as it streams into the uploads volume. Type from the first bytes, 15 MB limit enforced while reading, 200 MB staging cap, 5 open links per user, server-made file names, claim within 30 minutes, hourly purge of files unclaimed after 30 minutes (a failed purge logs `uploads.purge_failed`), a body without its closing boundary is refused. Symlinks and paths that resolve outside `<domain>/attachments` are refused |
 | Logs | `events.py` | `entry.*` and `attachment.*` events in the auth format. Because the id contains the date and a slug of the title, the line carries `ref=<16 hex of HMAC-SHA256(key, "log-ref:" + id)>` instead of the id. The key is `BRAIN_UPLOADS_PEPPER` on `brain-gateway`, and `TOKEN_PEPPER` in the mode with its own login. A plain hash could be guessed. Unexpected errors become `internal_error`, with no message or traceback |
 

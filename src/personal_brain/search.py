@@ -16,12 +16,17 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterable
-from contextlib import closing
+from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .records import DATE_PATTERN, DOMAIN_EVENT_TYPES, REVIEW_STATUSES
+from .records import (
+    DATE_PATTERN,
+    DOMAIN_EVENT_TYPES,
+    REVIEW_STATUSES,
+    is_calendar_date,
+)
 from .tracking import counts_of, older_than, parse_checklist, valid_item_date
 
 if TYPE_CHECKING:
@@ -46,8 +51,10 @@ class FilterError(ValueError):
 
 def date_bounds(date: str) -> tuple[str, str]:
     """First and last day a partial date can mean: '2026-05' -> ('2026-05-01', '2026-05-31')."""
-    if not DATE_PATTERN.match(date):
+    if not DATE_PATTERN.fullmatch(date):
         raise FilterError("dates must be YYYY, YYYY-MM or YYYY-MM-DD")
+    if not is_calendar_date(date):
+        raise FilterError("dates must exist in the calendar")
     parts = date.split("-")
     if len(parts) == 3:
         return date, date
@@ -87,6 +94,20 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@contextmanager
+def reading(db: Path | sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """A read-only connection to the index file, or `db` itself when it is already one.
+
+    One connection keeps seeing the same index while a rebuild swaps the file, so an answer
+    and its notice never describe different ones (ADR 027).
+    """
+    if isinstance(db, sqlite3.Connection):
+        yield db
+        return
+    with closing(_connect(db)) as conn:  # sqlite3's own context manager doesn't close
+        yield conn
 
 
 def _domain_filter(domains: Iterable[str] | None) -> tuple[str, list[str]]:
@@ -150,7 +171,7 @@ def _result(row: sqlite3.Row) -> dict:
 
 
 def search(
-    db_path: Path,
+    db_path: Path | sqlite3.Connection,
     query: str,
     limit: int = 5,
     domains: Iterable[str] | None = None,
@@ -182,7 +203,7 @@ def search(
     params = [*scope_params, *filter_params]
     tokens = _tokens(query)
 
-    with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
+    with reading(db_path) as conn:
         if not tokens:
             if not filter_where:
                 return []  # no words and no filter: nothing to look for
@@ -302,7 +323,7 @@ def _hybrid(
 
 
 def read_entry(
-    db_path: Path, record_id: str, domains: Iterable[str] | None = None
+    db_path: Path | sqlite3.Connection, record_id: str, domains: Iterable[str] | None = None
 ) -> dict | None:
     """One full record by id, or None if it doesn't exist or is outside `domains`.
 
@@ -311,7 +332,7 @@ def read_entry(
     record has none or it is not valid.
     """
     where, params = _domain_filter(domains)
-    with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
+    with reading(db_path) as conn:
         row = conn.execute(
             "SELECT r.id, r.domain, r.event_type, r.date, r.review_status, r.title, r.body,"
             f" r.source, r.sha256, r.attachments, r.origin, r.tracks FROM records r WHERE r.id = ?{where}",
@@ -344,7 +365,7 @@ def _tracking_summary(conn: sqlite3.Connection, record_id: str) -> dict[str, int
 
 
 def open_items(
-    db_path: Path,
+    db_path: Path | sqlite3.Connection,
     domains: Iterable[str] | None = None,
     before: str | None = None,
 ) -> list[dict] | dict:
@@ -358,7 +379,7 @@ def open_items(
         before = before.strip()
     domain_where, domain_params = _domain_filter(domains)
     domain_where = domain_where.replace("r.", "t.")
-    with closing(_connect(db_path)) as conn:  # sqlite3's own context manager doesn't close
+    with reading(db_path) as conn:
         rows = conn.execute(
             """
             SELECT t.tracks, t.body, t.date AS tracking_date, t.title AS tracking_title,

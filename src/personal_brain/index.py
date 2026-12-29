@@ -4,6 +4,10 @@ The index is derived data: it can be deleted and rebuilt at any time without
 losing information. A rebuild writes a new file and swaps it in atomically, so a
 failed build never replaces a working index. See docs/adr/003-sqlite-fts5-index.md.
 
+By default one invalid record stops the build. With `tolerant` (only `serve`) the valid
+records are indexed, and `index_skipped` counts what was left out by domain and error code,
+never a name or an id (docs/adr/027-serve-without-invalid-records.md).
+
 With `--semantic on` the same file also gets `records_vec`, one vector per record with the
 same rowid, built in the same temporary file and swapped in by the same rename, so the
 vectors can never be out of step with the text (docs/adr/024-hybrid-search-and-answer-evaluation.md).
@@ -20,7 +24,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .filetypes import UNKNOWN_TYPE, detect_file_type
-from .records import Record, attachment_path, load_records
+from .notice import count_skipped
+from .records import (
+    UNREADABLE_FOLDER,
+    Record,
+    attachment_path,
+    load_records,
+    validate_records,
+)
 from .search import date_bounds
 
 if TYPE_CHECKING:
@@ -51,6 +62,11 @@ CREATE VIRTUAL TABLE records_fts USING fts5(
     content_rowid='rowid',
     tokenize='unicode61 remove_diacritics 2'
 );
+CREATE TABLE index_skipped (  -- records left out of this index; empty when none was (ADR 027)
+    domain TEXT NOT NULL,  -- empty for a file outside the known folders
+    code TEXT NOT NULL,
+    count INTEGER NOT NULL
+);
 """
 
 VECTOR_SCHEMA = """
@@ -59,6 +75,28 @@ CREATE TABLE records_vec (
     vector BLOB NOT NULL        -- float32, L2-normalised
 );
 """
+
+
+class MassInvalidError(Exception):
+    """More invalid records than valid ones: a wrong folder or a format change (ADR 027)."""
+
+    def __init__(self, valid: int, invalid: int):
+        super().__init__(f"valid {valid}, invalid {invalid}")
+
+
+class UnreadableFolderError(OSError):
+    """A folder of the records cannot be listed, so whole domains could be missing (ADR 027)."""
+
+
+def _load_valid(records_dir: Path) -> tuple[list[Record], list[tuple[str, str, int]]]:
+    """The valid records and the rows of `index_skipped`. Raises when the index must not change."""
+    records, errors = validate_records(records_dir)
+    fatal = [error for error in errors if error.fatal]
+    if any(error.code == UNREADABLE_FOLDER for error in fatal):
+        raise UnreadableFolderError
+    if len(fatal) > len(records):
+        raise MassInvalidError(len(records), len(fatal))
+    return records, count_skipped(fatal)
 
 
 def _attachments_json(records_dir: Path, record: Record) -> str:
@@ -82,13 +120,17 @@ def build_index(
     db_path: Path,
     semantic: SemanticConfig | None = None,
     on_embed: Callable[[EmbedStats, float], None] | None = None,
+    *,
+    tolerant: bool = False,
 ) -> int:
     """Rebuild the index from `records_dir`. Returns the number of records indexed.
 
     With `semantic`, records are embedded (only cache misses) before anything is written,
     and `on_embed` receives the counts and the seconds it took. No text is passed to it.
+    `tolerant` leaves the invalid records out instead of stopping at the first one (ADR 027).
     """
-    records = load_records(records_dir)  # validation happens before anything is written
+    # Validation happens before anything is written.
+    records, skipped = _load_valid(records_dir) if tolerant else (load_records(records_dir), [])
 
     vectors: list[bytes] | None = None
     if semantic is not None:
@@ -128,6 +170,7 @@ def build_index(
             ],
         )
         conn.execute("INSERT INTO records_fts(records_fts) VALUES ('rebuild')")
+        conn.executemany("INSERT INTO index_skipped (domain, code, count) VALUES (?, ?, ?)", skipped)
         if vectors is not None:
             conn.executescript(VECTOR_SCHEMA)
             by_id = {r.id: vector for r, vector in zip(records, vectors, strict=True)}

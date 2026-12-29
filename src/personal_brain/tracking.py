@@ -101,7 +101,7 @@ def tracking_path(domain: str, record_id: str) -> str:
 def tracking_record_id(tracked_id: str) -> str | None:
     """`<tracked-id>-tracking` when it fits the id pattern; otherwise None."""
     candidate = f"{tracked_id}{TRACKING_ID_SUFFIX}"
-    return candidate if ID_PATTERN.match(candidate) else None
+    return candidate if ID_PATTERN.fullmatch(candidate) else None
 
 
 def tracking_title(tracked_title: str) -> str:
@@ -113,7 +113,7 @@ def tracking_title(tracked_title: str) -> str:
 
 def valid_item_date(value: str) -> bool:
     """A calendar date with the precision it was given, never inferred."""
-    if not DATE_PATTERN.match(value):
+    if not DATE_PATTERN.fullmatch(value):
         return False
     parts = [int(p) for p in value.split("-")]
     year, month, day = parts[0], parts[1] if len(parts) > 1 else 1, parts[2] if len(parts) > 2 else 1

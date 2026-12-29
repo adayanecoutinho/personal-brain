@@ -51,7 +51,7 @@ class FilterError(ValueError):
 
 def date_bounds(date: str) -> tuple[str, str]:
     """First and last day a partial date can mean: '2026-05' -> ('2026-05-01', '2026-05-31')."""
-    if not DATE_PATTERN.match(date):
+    if not DATE_PATTERN.fullmatch(date):
         raise FilterError("dates must be YYYY, YYYY-MM or YYYY-MM-DD")
     if not is_calendar_date(date):
         raise FilterError("dates must exist in the calendar")

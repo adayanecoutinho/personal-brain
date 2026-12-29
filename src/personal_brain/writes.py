@@ -300,12 +300,14 @@ class Writer:
 
         `errors` comes from the scan of a refused write: the disk may be ahead of the index.
         """
+        # Before the index is opened: a rebuild in between can only add a notice, never drop it.
+        out_of_date = self.refresher.out_of_date
         try:
             with reading(self.refresher.db_path) as conn:
                 skipped = read_skipped(conn)
         except sqlite3.Error:
             skipped = None
-        out_of_date = self.refresher.out_of_date or skipped is None
+        out_of_date = out_of_date or skipped is None
         if errors is not None:
             skipped = count_skipped(errors)
             out_of_date = out_of_date or any(e.code == UNREADABLE_FOLDER for e in errors)
@@ -380,7 +382,7 @@ class Writer:
                 break
         else:
             raise WriteError("id_collision")
-        if not ID_PATTERN.match(record_id):
+        if not ID_PATTERN.fullmatch(record_id):
             raise WriteError("invalid_title")
 
         names = [
@@ -495,7 +497,7 @@ class Writer:
         read_domains = set(read_domains)
         scan = _Scan()
         try:
-            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+            if not isinstance(record_id, str) or not ID_PATTERN.fullmatch(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
                 result = self._confirm_locked(record_id, read_domains, set(write_domains), scan)
@@ -569,7 +571,7 @@ class Writer:
         read_domains = set(read_domains)
         scan = _Scan()
         try:
-            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+            if not isinstance(record_id, str) or not ID_PATTERN.fullmatch(record_id):
                 raise WriteError(NOT_FOUND)
             if not isinstance(upload_ids, list | tuple) or not upload_ids:
                 raise WriteError("upload_not_received")
@@ -735,7 +737,7 @@ class Writer:
         scan = _Scan()
         try:
             new_items, _status, _item_date = validate_new_items(items, status, date)
-            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+            if not isinstance(record_id, str) or not ID_PATTERN.fullmatch(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
                 result = self._track_locked(
@@ -947,7 +949,7 @@ class Writer:
         read_domains = set(read_domains)
         scan = _Scan()
         try:
-            if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
+            if not isinstance(record_id, str) or not ID_PATTERN.fullmatch(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
                 result = self._set_status_locked(

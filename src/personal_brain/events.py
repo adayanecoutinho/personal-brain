@@ -90,7 +90,7 @@ def event(
     if reason in REJECT_REASONS:
         logger.info("%s %s reason=%s", name, result, reason)
         return
-    ref = record_ref(record_id) if record_id is not None and ID_PATTERN.match(record_id) else None
+    ref = record_ref(record_id) if record_id is not None and ID_PATTERN.fullmatch(record_id) else None
     if ref is not None:
         logger.info("%s %s ref=%s", name, result, ref)
     else:

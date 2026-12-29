@@ -11,7 +11,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterable
 
-from .records import DOMAINS, RecordError
+from .records import DOMAINS, UNREADABLE_FOLDER, RecordError
 
 SAVED_NOT_INDEXED = (
     "This change was saved, but search does not show it yet. Do not save it again."
@@ -36,8 +36,12 @@ def _domain_of(source: str) -> str:
 
 
 def count_skipped(errors: Iterable[RecordError]) -> Skipped:
-    """Fatal errors counted by domain and code."""
-    counts = Counter((_domain_of(error.source), error.code) for error in errors if error.fatal)
+    """Records left out, by domain and code. A folder that cannot be listed is not a record."""
+    counts = Counter(
+        (_domain_of(error.source), error.code)
+        for error in errors
+        if error.fatal and error.code != UNREADABLE_FOLDER
+    )
     return [(domain, code, count) for (domain, code), count in sorted(counts.items())]
 
 

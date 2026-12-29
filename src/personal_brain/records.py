@@ -10,6 +10,7 @@ docs/adr/018-attachments.md.
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import hashlib
 import os
@@ -39,11 +40,31 @@ ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 ATTACHMENTS_FOLDER = "attachments"
 ORIGIN_MAX_CHARS = 200  # same limit as the writer's `source`
 UNREADABLE_FOLDER = "unreadable_folder"
+# The machine ran out of something: no file is to blame, so the whole read fails, as with
+# MemoryError.
+_SHORTAGES = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM})
+
+
+# A few aliases that repeat each other can stand for billions of values. Notes do not use them.
+MAX_ALIASES = 20
+
+
+class _FrontMatterLoader(yaml.SafeLoader):
+    """The safe loader, with a limit on aliases: beyond it the header is invalid (ADR 027)."""
+
+    aliases = 0
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            self.aliases += 1
+            if self.aliases > MAX_ALIASES:
+                raise yaml.YAMLError("too many aliases")
+        return super().compose_node(parent, index)
 
 
 def is_calendar_date(value: str) -> bool:
     """A date that exists, in one of the three precisions."""
-    if not DATE_PATTERN.match(value):
+    if not DATE_PATTERN.fullmatch(value):
         return False
     parts = [int(part) for part in value.split("-")]
     try:
@@ -99,7 +120,7 @@ def _read_tracks(meta: dict, event_type: str, source: str) -> str | None:
     if raw in (None, ""):
         raise RecordError("missing_fields", source, "missing required fields: tracks")
     tracks = str(raw)
-    if not ID_PATTERN.match(tracks):
+    if not ID_PATTERN.fullmatch(tracks):
         raise RecordError("invalid_id", source, f"invalid tracks {tracks!r}")
     return tracks
 
@@ -139,9 +160,11 @@ def _split_front_matter(text: str, source: str) -> tuple[dict, str]:
     except StopIteration:
         raise RecordError("unterminated_front_matter", source, "unterminated YAML front matter") from None
     try:
-        meta = yaml.safe_load("\n".join(lines[1:end])) or {}
+        meta = yaml.load("\n".join(lines[1:end]), Loader=_FrontMatterLoader) or {}
     except yaml.YAMLError as exc:
         raise RecordError("invalid_yaml", source, "invalid YAML front matter") from exc
+    except MemoryError:
+        raise  # the machine, not the file
     except Exception as exc:
         if _date_does_not_exist("\n".join(lines[1:end])):
             raise RecordError("invalid_date", source, "the date does not exist") from exc
@@ -176,7 +199,7 @@ def parse_record(text: str, source: str) -> Record:
     date = str(meta["date"])
     review_status = str(meta["review_status"])
 
-    if not ID_PATTERN.match(record_id):
+    if not ID_PATTERN.fullmatch(record_id):
         raise RecordError("invalid_id", source, f"invalid id {record_id!r}")
     if event_type not in DOMAIN_EVENT_TYPES[domain]:
         raise RecordError(
@@ -184,7 +207,7 @@ def parse_record(text: str, source: str) -> Record:
         )
     if review_status not in REVIEW_STATUSES:
         raise RecordError("unknown_review_status", source, f"unknown review_status {review_status!r}")
-    if not DATE_PATTERN.match(date):
+    if not DATE_PATTERN.fullmatch(date):
         raise RecordError("invalid_date", source, "date must be YYYY, YYYY-MM or YYYY-MM-DD")
     if not is_calendar_date(date):
         raise RecordError("invalid_date", source, "the date does not exist")
@@ -320,11 +343,48 @@ def _markdown_files(root: Path) -> tuple[list[Path], list[RecordError]]:
     return sorted(found), errors
 
 
+def _read_record(path: Path, source: str) -> Record:
+    """Parse one file. Whatever is wrong with it becomes a `RecordError` of that file."""
+    try:
+        source.encode("utf-8")
+    except UnicodeEncodeError:
+        raise RecordError("invalid_file_name", source, "the file name is not valid UTF-8") from None
+    try:
+        return parse_record(path.read_text(encoding="utf-8"), source)
+    except (RecordError, MemoryError):
+        raise
+    except UnicodeDecodeError:
+        raise RecordError("not_utf8", source, "file is not valid UTF-8") from None
+    except OSError as exc:
+        if exc.errno in _SHORTAGES:
+            raise OSError(exc.errno, exc.strerror) from None  # without the path (ADR 007)
+        raise RecordError("unreadable", source, "the file cannot be read") from None
+    except Exception:  # noqa: BLE001 - for example, a number too long to become text
+        raise RecordError("invalid_yaml", source, "a front matter value cannot be read") from None
+
+
+def _check_record(root: Path, record: Record) -> tuple[Record, list[RecordError]]:
+    """The record with its valid originals, and its non-fatal errors."""
+    errors: list[RecordError] = []
+    if record.origin_invalid:
+        errors.append(
+            RecordError("invalid_origin", record.source, "origin must be one line of text", fatal=False)
+        )
+    if record.event_type == "tracking":
+        from .tracking import parse_checklist
+
+        _items, item_errors = parse_checklist(record.body, record.source)
+        errors.extend(item_errors)
+    record, attachment_errors = check_attachments(root, record)
+    return record, errors + attachment_errors
+
+
 def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
     """Parse every `*.md` record under `root`, collecting all errors instead of stopping.
 
     Non-fatal errors (`fatal=False`) keep their record in the list. A repeated id leaves out
-    every record that has it, and gives one error per file (ADR 027).
+    every record that has it, and gives one error per file (ADR 027). No file can make this
+    raise: only a failure of the machine does.
     """
     root = Path(root)
     records: list[Record] = []
@@ -336,15 +396,9 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
         if len(parts) > 2 and parts[1] == ATTACHMENTS_FOLDER:
             continue  # an original stored as Markdown is a file, not a record
         try:
-            parsed.append(parse_record(path.read_text(encoding="utf-8"), source))
+            parsed.append(_read_record(path, source))
         except RecordError as exc:
             errors.append(exc)
-        except UnicodeDecodeError:
-            errors.append(RecordError("not_utf8", source, "file is not valid UTF-8"))
-        except OSError:
-            errors.append(RecordError("unreadable", source, "the file cannot be read"))
-        except ValueError:  # for example, a number too long to become text
-            errors.append(RecordError("invalid_yaml", source, "a front matter value cannot be read"))
 
     uses = Counter(record.id for record in parsed)
     for record in parsed:
@@ -359,17 +413,14 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
                 )
             )
             continue
-        if record.origin_invalid:
-            errors.append(
-                RecordError("invalid_origin", source, "origin must be one line of text", fatal=False)
-            )
-        if record.event_type == "tracking":
-            from .tracking import parse_checklist
-
-            _items, item_errors = parse_checklist(record.body, source)
-            errors.extend(item_errors)
-        record, attachment_errors = check_attachments(root, record)
-        errors.extend(attachment_errors)
+        try:
+            record, record_errors = _check_record(root, record)
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 - unexpected, but still of this file only
+            errors.append(RecordError("unreadable", source, "the record cannot be checked"))
+            continue
+        errors.extend(record_errors)
         records.append(record)
     return records, errors
 

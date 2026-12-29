@@ -79,8 +79,21 @@ def _report(records: Path, show_paths: bool) -> int:
         print(f"  {code}: {count}", file=sys.stderr)
     if show_paths:
         for error in errors:
-            print(f"  - {error}", file=sys.stderr)
+            print(f"  - {_printable(str(error))}", file=sys.stderr)
     return len(fatal)
+
+
+def _printable(text: str) -> str:
+    """`text` on one line of valid UTF-8. A byte that is not UTF-8 in a name becomes `\\xe9`."""
+
+    def escaped(char: str) -> str:
+        if char.isprintable():
+            return char
+        if "\udc80" <= char <= "\udcff":  # how Python keeps a byte it cannot decode
+            return f"\\x{ord(char) - 0xDC00:02x}"
+        return char.encode("unicode_escape").decode("ascii")
+
+    return "".join(map(escaped, text))
 
 
 def _build(records: Path, db: Path, show_paths: bool = False, semantic=None) -> int:
@@ -463,7 +476,10 @@ def _first_index(records: Path, db: Path, semantic=None):
     """
     from .refresh import IndexRefresher
 
-    _report(records, show_paths=False)
+    try:
+        _report(records, show_paths=False)
+    except Exception as error:  # noqa: BLE001 - only a summary: it never stops the start
+        print(f"SUMMARY_FAILED: {type(error).__name__}", file=sys.stderr)
     refresher = IndexRefresher(records, db, semantic=semantic)
     if refresher.rebuild():
         print(f"indexed {refresher.indexed_count} records", file=sys.stderr)

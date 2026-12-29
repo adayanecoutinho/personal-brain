@@ -6,6 +6,7 @@ docs/adr/027-serve-without-invalid-records.md. Fictional data only.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import random
@@ -20,6 +21,8 @@ from test_attachments import PDF, Clock, _store
 from writehelpers import entry, make_repo, make_writer
 
 from personal_brain import cli, refresh, writes
+from personal_brain import records as records_module
+from personal_brain import search as queries
 from personal_brain.index import build_index
 from personal_brain.records import RecordError, parse_record, validate_records
 from personal_brain.server import create_server
@@ -251,6 +254,126 @@ def test_no_corrupted_header_hides_another_record(live):
         except Exception as exc:  # noqa: BLE001 - every exception is a failure of the test
             failures.append(type(exc).__name__)
     assert not failures, {name: failures.count(name) for name in set(failures)}
+
+
+def _alias_chain(length=20_000) -> str:
+    """Valid YAML that nests one list per line, deeper than the interpreter can follow."""
+    chain = "".join(f"a{i}: &a{i} [*a{i - 1}]\n" for i in range(1, length))
+    return f"a0: &a0 [x]\n{chain}title: *a{length - 1}\n"
+
+
+def test_a_header_with_chained_aliases_is_only_an_invalid_record(live):
+    text = note().replace("title: Secret title\n", _alias_chain())
+    put(live.root, "health/encounters/secret-name.md", text)
+    put_good(live.root)
+    commit(live.repo)
+    records, errors = validate_records(live.root)
+    assert len(records) == 25 and [error.code for error in errors] == ["invalid_yaml"]
+    live.tick()
+    results, notice = search(live.server, "zebrafish")
+    assert ids(results) == ["good-note"] and notice == ONE
+    assert "id" in body(call(live.server, "add_entry", **entry()))
+
+
+def _doubling_aliases(lines: int) -> str:
+    """Each line stands for twice the values of the one before: 40 lines, a million millions."""
+    doubled = "".join(f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]\n" for i in range(1, lines))
+    return f"a0: &a0 [x]\n{doubled}title: *a{lines - 1}\n"
+
+
+def test_a_header_with_aliases_that_multiply_is_refused_before_it_grows():
+    text = note().replace("title: Secret title\n", _doubling_aliases(12))  # small on purpose
+    with pytest.raises(RecordError) as caught:
+        parse_record(text, "health/encounters/x.md")
+    assert caught.value.code == "invalid_yaml"
+    few = note(title="&t Zebrafish", extra="other: *t\n")
+    assert parse_record(few, "health/encounters/x.md").title == "Zebrafish"
+
+
+@pytest.mark.parametrize("step", ["parse_record", "check_attachments"])
+def test_a_lack_of_memory_is_not_blamed_on_the_file(live, monkeypatch, step):
+    def fails(*_args):
+        raise MemoryError
+
+    monkeypatch.setattr(records_module, step, fails)
+    with pytest.raises(MemoryError):
+        validate_records(live.root)
+    assert live.refresher.rebuild() is False
+
+
+@pytest.mark.parametrize("step", ["parse_record", "check_attachments"])
+def test_an_unexpected_failure_on_one_file_is_an_error_of_that_file(live, monkeypatch, step):
+    put_good(live.root)
+    real = getattr(records_module, step)
+
+    def fails(*args):
+        source = args[1] if step == "parse_record" else args[1].source
+        if source.endswith("good.md"):
+            raise RuntimeError("secret-name")
+        return real(*args)
+
+    monkeypatch.setattr(records_module, step, fails)
+    records, errors = validate_records(live.root)
+    assert len(records) == 24 and [error.source for error in errors] == ["health/encounters/good.md"]
+    assert errors[0].fatal and "secret-name" not in str(errors[0])
+
+
+@pytest.mark.parametrize("number", [errno.EMFILE, errno.ENFILE, errno.ENOMEM])
+def test_a_shortage_of_the_machine_is_not_blamed_on_the_file(live, monkeypatch, capsys, number):
+    before = ids(search(live.server, "omeprazole")[0])
+    real = Path.read_text
+
+    def fails(path, *args, **kwargs):
+        if path.suffix == ".md" and path.parent.name == "prescriptions":
+            raise OSError(number, "x", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fails)
+    with pytest.raises(OSError) as caught:
+        validate_records(live.root)
+    assert caught.value.filename is None and caught.value.__suppress_context__
+    assert live.refresher.rebuild() is False
+    results, notice = search(live.server, "omeprazole")
+    assert ids(results) == before and notice == OUT_OF_DATE
+    assert "INDEX_REBUILD_FAILED: OSError" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux accepts a name that is not UTF-8")
+def test_a_file_name_that_is_not_utf8_is_only_an_invalid_record(live, capsys):
+    path = live.root / "health" / "encounters" / os.fsdecode(b"caf\xe9.md")
+    path.write_text(note(), encoding="utf-8")
+    put_good(live.root)
+    commit(live.repo)
+    live.tick()
+    results, notice = search(live.server, "zebrafish")
+    assert ids(results) == ["good-note"] and notice == ONE
+    assert "id" in body(call(live.server, "add_entry", **entry()))
+    assert "INDEX_NOTES_SKIPPED: 1 (invalid_file_name: 1)" in capsys.readouterr().err
+
+    assert cli.main(["validate", "--records", str(live.root)]) == 1
+    err = capsys.readouterr().err
+    assert "invalid: 1" in err and "invalid_file_name: 1" in err and "caf" not in err
+    assert cli.main(["validate", "--records", str(live.root), "--show-paths"]) == 1
+    shown = capsys.readouterr().err
+    assert "health/encounters/caf\\xe9.md" in shown  # the byte, as a shell can quote it
+    shown.encode("utf-8")
+
+
+def test_an_id_or_a_date_with_a_line_break_at_the_end_is_invalid(live):
+    """`$` also matches before a final line break, so "good-note\\n" was not a repeated id."""
+    for name, front, code in (
+        ("id", note(id='"good-note\\n"'), "invalid_id"),
+        ("date", note(id="other-note", date='"2026-01-01\\n"'), "invalid_date"),
+    ):
+        with pytest.raises(RecordError) as caught:
+            parse_record(front, f"health/encounters/{name}.md")
+        assert caught.value.code == code
+    tracking = note(type="tracking", extra='tracks: "good-note\\n"\n')
+    with pytest.raises(RecordError) as caught:
+        parse_record(tracking, "health/tracking/x.md")
+    assert caught.value.code == "invalid_id"
+    refused = call(live.server, "search", query="omeprazole", date_from="2026-01-01\n")
+    assert refused.is_error
 
 
 # --- 2. writing and searching with one invalid record -----------------------------------------
@@ -596,6 +719,21 @@ def test_a_folder_without_permission_is_a_failure(live, capsys):
         folder.chmod(0o755)
 
 
+def test_a_refused_write_does_not_count_a_folder_that_cannot_be_listed(live, monkeypatch):
+    """The folder may hide many records, so a count of one would be wrong."""
+    real = os.scandir
+
+    def denied(path="."):
+        if Path(path).name == "prescriptions":
+            raise PermissionError(13, "x", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", denied)
+    assert live.refresher.out_of_date is False  # only this write has seen it
+    result = body(call(live.server, "confirm_entry", id=PRESCRIPTION))
+    assert result == {"error": "not_found", "index_notice": OUT_OF_DATE}
+
+
 # --- 7. an index that could not be rebuilt ------------------------------------------------------
 
 
@@ -660,6 +798,86 @@ def test_an_index_from_an_older_version_is_read_and_announced(live):
     assert results and notice == OUT_OF_DATE
     assert body(call(live.server, "read_entry", id=FOLLOW_UP))["index_notice"] == OUT_OF_DATE
     assert listed(call(live.server, "open_items"))[0]
+
+
+def test_a_refused_write_on_an_index_from_an_older_version_is_announced(live):
+    with sqlite3.connect(live.db) as conn:
+        conn.execute("DROP TABLE index_skipped")
+    conn.close()
+    result = body(call(live.server, "confirm_entry", id="missing-id"))
+    assert result == {"error": "not_found", "index_notice": OUT_OF_DATE}
+
+
+@pytest.mark.parametrize("head", ["same", "unreadable"])
+def test_a_failed_rebuild_is_tried_again_without_a_new_commit(live, monkeypatch, head):
+    real = refresh.build_index
+    monkeypatch.setattr(refresh, "build_index", broken)
+    assert live.refresher.rebuild() is False
+    monkeypatch.setattr(refresh, "build_index", real)
+    if head == "unreadable":
+        monkeypatch.setattr(live.refresher.repo, "head", lambda: None)
+    assert search(live.server, "omeprazole")[1] == OUT_OF_DATE
+    live.tick()
+    assert search(live.server, "omeprazole")[1] is None
+
+
+swap = pytest.mark.skipif(sys.platform == "win32", reason="Windows does not replace an open index")
+
+
+def _known_to_be_out_of_date(live, monkeypatch):
+    """A new record is committed, its rebuild failed, and the next one will work."""
+    put_good(live.root)
+    commit(live.repo)
+    real = refresh.build_index
+    monkeypatch.setattr(refresh, "build_index", broken)
+    assert live.refresher.rebuild() is False
+    monkeypatch.setattr(refresh, "build_index", real)
+
+
+@swap
+@pytest.mark.parametrize("tool", ["search", "read_entry", "open_items", "create_download_link"])
+def test_a_rebuild_in_the_middle_of_a_read_does_not_drop_the_notice(live, monkeypatch, tool):
+    """The answer came from the old index, so it says so, although the new one is in place."""
+    _known_to_be_out_of_date(live, monkeypatch)
+    name = "read_entry" if tool == "create_download_link" else tool
+    real, swaps = getattr(queries, name), []
+
+    def then_another_call_rebuilds(*args, **kwargs):
+        answer = real(*args, **kwargs)
+        swaps.append(live.refresher.rebuild())
+        return answer
+
+    monkeypatch.setattr(queries, name, then_another_call_rebuilds)
+    arguments = {
+        "search": {"query": "zebrafish"},
+        "read_entry": {"id": "good-note"},
+        "open_items": {},
+        "create_download_link": {"id": "good-note", "name": "x.pdf"},
+    }[tool]
+    result = call(live.server, tool, **arguments)
+    assert swaps == [True] and live.refresher.out_of_date is False
+    if tool == "search":
+        assert listed(result) == ([], OUT_OF_DATE)
+    elif tool != "open_items":
+        assert body(result) == {"error": "not_found", "index_notice": OUT_OF_DATE}
+    assert notice_of(tool, result) == OUT_OF_DATE
+
+
+@swap
+def test_a_rebuild_in_the_middle_of_a_write_does_not_drop_the_notice(live, monkeypatch):
+    call(live.server, "confirm_entry", id=FOLLOW_UP)
+    _known_to_be_out_of_date(live, monkeypatch)
+    real, swaps = writes.read_skipped, []
+
+    def then_another_call_rebuilds(conn):
+        skipped = real(conn)
+        swaps.append(live.refresher.rebuild())
+        return skipped
+
+    monkeypatch.setattr(writes, "read_skipped", then_another_call_rebuilds)
+    result = body(call(live.server, "confirm_entry", id=FOLLOW_UP))
+    assert result["changed"] is False and swaps == [True]
+    assert result["index_notice"] == OUT_OF_DATE
 
 
 # --- 8. start -----------------------------------------------------------------------------------
@@ -740,6 +958,20 @@ def test_a_start_that_failed_is_tried_again(tmp_path, monkeypatch, capsys):
     assert ids(results) == ["good-note"] and notice is None
 
 
+def test_a_failed_summary_does_not_stop_the_start(tmp_path, monkeypatch, capsys):
+    _writer, root, _repo, db = make_writer(tmp_path)
+
+    def fails(_root):
+        raise RuntimeError("secret-name")
+
+    monkeypatch.setattr(cli, "validate_records", fails)
+    code, refresher = start(monkeypatch, root, db, semantic="off")
+    assert code == 0 and refresher.out_of_date is False
+    err = capsys.readouterr().err
+    assert "SUMMARY_FAILED: RuntimeError" in err and "indexed 24 records" in err
+    assert "secret-name" not in err
+
+
 # --- 9. what does not change --------------------------------------------------------------------
 
 
@@ -785,6 +1017,7 @@ def test_the_published_schema_accepts_the_answers(live):
             schema = schemas[tool]
             assert schema["properties"]["index_notice"]["type"] == "string"
             assert schema["required"] == ["result"]
+            assert "description" not in schema  # a docstring would be published
             answer = call(live.server, tool, **arguments).structured_content
             assert ("index_notice" in answer) is bad
             jsonschema.validate(answer, schema)

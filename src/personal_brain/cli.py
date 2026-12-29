@@ -321,18 +321,18 @@ def main(argv: list[str] | None = None) -> int:
         semantic = _semantic_or_none(args)  # after the flag checks, before the index build
         if semantic is False:
             return 1
-        if args.records is not None and _build(args.records, args.db, semantic=semantic) != 0:
-            # Keep serving the last good index rather than going down (ADR 012).
-            if not args.db.exists():
+        refresher = None
+        if args.records is not None:
+            refresher = _first_index(args.records, args.db, semantic)
+            if refresher is None:
                 return 1
-            print("SERVING_PREVIOUS_INDEX", file=sys.stderr)
         try:
             domains = _parse_domains(args.domains)
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
 
-        refresher, writer = _write_side(args, semantic)
+        writer = _writer(args, refresher)
         if gateway_config is not None:
             return _serve_gateway(args, domains, refresher, writer, *gateway_config, semantic=semantic)
         if args.auth:
@@ -455,21 +455,35 @@ def _migrate(records: Path, dry_run: bool) -> int:
     return 0
 
 
-def _write_side(args: argparse.Namespace, semantic=None):
-    """The index refresher (both services) and, with --writable, the writer."""
-    if args.records is None:
-        return None, None
+def _first_index(records: Path, db: Path, semantic=None):
+    """Index the valid records at start (ADR 027). Returns the refresher, or None without any index.
+
+    When the rebuild fails, the last good index keeps serving rather than going down (ADR 012).
+    The refresher then knows that it is out of date, says so and tries again.
+    """
     from .refresh import IndexRefresher
 
-    refresher = IndexRefresher(args.records, args.db, semantic=semantic)
-    refresher.mark_indexed()
+    _report(records, show_paths=False)
+    refresher = IndexRefresher(records, db, semantic=semantic)
+    if refresher.rebuild():
+        print(f"indexed {refresher.indexed_count} records", file=sys.stderr)
+        return refresher
+    print("BUILD_FAILED: index not changed", file=sys.stderr)
+    if not db.exists():
+        return None
+    print("SERVING_PREVIOUS_INDEX", file=sys.stderr)
+    return refresher
+
+
+def _writer(args: argparse.Namespace, refresher):
+    """The writer, only with --writable."""
     if not args.writable:
-        return refresher, None
+        return None
     from .events import configure_event_logging
     from .writes import Writer
 
     configure_event_logging()
-    return refresher, Writer(args.records, refresher)
+    return Writer(args.records, refresher)
 
 
 def _gateway_config(

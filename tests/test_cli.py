@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from personal_brain.cli import main
 from personal_brain.search import search
 
@@ -17,6 +19,14 @@ def _records_with_one_invalid(tmp_path: Path) -> Path:
     shutil.copytree(EXAMPLES, records)
     bad = records / SENSITIVE_NAME
     bad.write_text("no front matter here", encoding="utf-8")
+    return records
+
+
+def _records_mostly_invalid(tmp_path: Path) -> Path:
+    """More invalid than valid: the case where `serve` keeps the previous index (ADR 027)."""
+    records = _records_with_one_invalid(tmp_path)
+    for path in list(records.rglob("*.md"))[1:]:
+        path.write_text("no front matter here", encoding="utf-8")
     return records
 
 
@@ -45,21 +55,25 @@ def test_build_failure_keeps_the_index_and_hides_names(tmp_path, capsys):
     assert search(db, "moisturizer")  # previous index untouched
 
 
-def test_serve_falls_back_to_previous_index(tmp_path):
+@pytest.mark.parametrize("mostly_invalid", [True, False])
+def test_serve_falls_back_to_previous_index(tmp_path, mostly_invalid):
     db = tmp_path / "index.db"
     assert main(["build", "--records", str(EXAMPLES), "--db", str(db)]) == 0
-    records = _records_with_one_invalid(tmp_path)
+    make = _records_mostly_invalid if mostly_invalid else _records_with_one_invalid
+    records = make(tmp_path)
     proc = subprocess.Popen(
         [sys.executable, "-m", "personal_brain.cli", "serve",
          "--records", str(records), "--db", str(db)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     _, err = proc.communicate(input="", timeout=30)  # stdio server exits when stdin closes
-    assert "SERVING_PREVIOUS_INDEX" in err
+    assert ("SERVING_PREVIOUS_INDEX" in err) is mostly_invalid
+    assert ("indexed 24 records" in err) is not mostly_invalid
+    assert search(db, "moisturizer")
     assert "very-private-name" not in err
 
 
 def test_serve_without_any_index_refuses_to_start(tmp_path):
-    records = _records_with_one_invalid(tmp_path)
+    records = _records_mostly_invalid(tmp_path)
     code = main(["serve", "--records", str(records), "--db", str(tmp_path / "none.db")])
     assert code == 1

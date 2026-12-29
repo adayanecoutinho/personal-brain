@@ -15,12 +15,12 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import string
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from datetime import date as calendar_date
 from pathlib import Path
 
 import yaml
@@ -35,21 +35,25 @@ from .byteedit import (
 )
 from .filetypes import EXTENSIONS
 from .gitrepo import GitError, GitRepo
+from .notice import count_skipped, index_notice, read_skipped
 from .records import (
     ATTACHMENTS_FOLDER,
-    DATE_PATTERN,
     DOMAIN_EVENT_TYPES,
     ID_PATTERN,
     ORIGIN_MAX_CHARS,
+    UNREADABLE_FOLDER,
     Record,
     RecordError,
     _split_front_matter,
     attachments_dir,
     check_attachments,
+    ids_in_use,
+    is_calendar_date,
     parse_record,
     validate_records,
 )
 from .refresh import IndexRefresher
+from .search import reading
 from .tracking import (
     MAX_ITEMS_PER_RECORD,
     TRACKABLE_TYPES,
@@ -102,6 +106,8 @@ NOT_FOUND = "not_found"
 COMMIT_FAILED = "commit_failed"
 INTERNAL_ERROR = "internal_error"
 REPO_LOCKED = "repo_locked"
+# The answers that can be read as "it is not there" or "it cannot be used" (ADR 027).
+NOTICE_ERRORS = frozenset({NOT_FOUND, "item_not_found", "invalid_record"})
 
 
 def attachments_rel(domain: str) -> str:
@@ -166,17 +172,6 @@ def _one_line(text: str) -> bool:
     return len(text.splitlines()) == 1 and not _has_control(text)
 
 
-def _valid_calendar_date(value: str) -> bool:
-    if not DATE_PATTERN.match(value):
-        return False
-    parts = [int(p) for p in value.split("-")]
-    try:
-        calendar_date(parts[0], parts[1] if len(parts) > 1 else 1, parts[2] if len(parts) > 2 else 1)
-    except ValueError:
-        return False
-    return True
-
-
 @dataclass(frozen=True)
 class EntryInput:
     domain: str
@@ -206,7 +201,7 @@ def validate_input(
         or event_type == "tracking"  # only track_items creates these (ADR 020)
     ):
         raise WriteError("unknown_event_type")
-    if not isinstance(date, str) or not _valid_calendar_date(date.strip()):
+    if not isinstance(date, str) or not is_calendar_date(date.strip()):
         raise WriteError("invalid_date")
     if not isinstance(title, str):
         raise WriteError("invalid_title")
@@ -249,6 +244,23 @@ def _utc_now() -> str:
     return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+class _Scan:
+    """What one write read from the disk. `errors` stays None until it does (ADR 027)."""
+
+    def __init__(self) -> None:
+        self.records: list[Record] = []
+        self.errors: list[RecordError] | None = None
+
+    def find(self, root: Path, record_id: str) -> Record | None:
+        self.records, self.errors = validate_records(root)
+        return next((record for record in self.records if record.id == record_id), None)
+
+    def require_indexed(self, source: str) -> None:
+        """Refuse a checklist that search does not show, for example one with a repeated id."""
+        if all(record.source != source for record in self.records):
+            raise WriteError("invalid_record")
+
+
 class Writer:
     """Writes to the data repository. Only a service that runs with `--writable` has one."""
 
@@ -267,6 +279,43 @@ class Writer:
         self.uploads = uploads
         self.now = now
 
+    # --- index notice (ADR 027) ---------------------------------------------
+
+    def _reindex(self) -> bool:
+        """Rebuild after a commit. False when search does not show this change yet."""
+        try:
+            return self.refresher.rebuild()
+        except Exception:  # noqa: BLE001 - after a commit, this is not an error of the write
+            return False
+
+    def _with_notice(
+        self,
+        result: dict,
+        domains: Iterable[str],
+        *,
+        unindexed: bool = False,
+        errors: list[RecordError] | None = None,
+    ) -> dict:
+        """`result` with `index_notice` when there is something to say.
+
+        `errors` comes from the scan of a refused write: the disk may be ahead of the index.
+        """
+        try:
+            with reading(self.refresher.db_path) as conn:
+                skipped = read_skipped(conn)
+        except sqlite3.Error:
+            skipped = None
+        out_of_date = self.refresher.out_of_date or skipped is None
+        if errors is not None:
+            skipped = count_skipped(errors)
+            out_of_date = out_of_date or any(e.code == UNREADABLE_FOLDER for e in errors)
+        notice = index_notice(skipped, domains, out_of_date=out_of_date, unindexed=unindexed)
+        return {**result, "index_notice": notice} if notice else result
+
+    def _refused(self, code: str, domains: Iterable[str], errors: list[RecordError] | None) -> dict:
+        answer = {"error": code}
+        return self._with_notice(answer, domains, errors=errors) if code in NOTICE_ERRORS else answer
+
     # --- add_entry ----------------------------------------------------------
 
     def add_entry(
@@ -281,16 +330,20 @@ class Writer:
         attachments: Iterable[str] | None = None,
         write_domains: Iterable[str],
         subject: str,
+        read_domains: Iterable[str] | None = None,
     ) -> dict:
+        """`read_domains` is what the notice may count; by default, the write domains."""
+        write_domains = set(write_domains)
+        readable = write_domains if read_domains is None else set(read_domains)
         try:
             entry = validate_input(domain, event_type, date, title, body, source, attachments)
-            if entry.domain not in set(write_domains):
+            if entry.domain not in write_domains:
                 raise WriteError(INSUFFICIENT_SCOPE)
             with self.repo.write_lock():
-                result = self._add_locked(entry, subject)
+                result = self._add_locked(entry, subject, readable)
         except WriteError as exc:
             events.event(events.ENTRY_REJECTED, exc.code)
-            return {"error": exc.code}
+            return self._refused(exc.code, readable, None)
         except GitError as exc:
             code = _git_code(exc)
             events.event(events.ENTRY_REJECTED, code)
@@ -317,9 +370,9 @@ class Writer:
             staged.append(found)
         return staged
 
-    def _add_locked(self, entry: EntryInput, subject: str) -> dict:
+    def _add_locked(self, entry: EntryInput, subject: str, readable: set[str]) -> dict:
         staged = self._resolve_uploads(entry.attachments, entry.domain, subject)
-        existing_ids = {r.id for r in validate_records(self.root)[0]}
+        existing_ids = ids_in_use(*validate_records(self.root))
         for _ in range(5):
             record_id = new_record_id(entry.date, entry.title)
             rel = record_path(entry.domain, entry.event_type, record_id)
@@ -390,13 +443,17 @@ class Writer:
         # The commit is in the history: nothing below may turn it into an error.
         if upload_ids:
             _best_effort(lambda: self.uploads.drop_staged(upload_ids))
-        _best_effort(self.refresher.rebuild)
-        return {
-            "id": record_id,
-            "review_status": "pending",
-            "source": rel,
-            "attachments": names,
-        }
+        unindexed = not self._reindex()
+        return self._with_notice(
+            {
+                "id": record_id,
+                "review_status": "pending",
+                "source": rel,
+                "attachments": names,
+            },
+            readable,
+            unindexed=unindexed,
+        )
 
     def _undo_add(self, rel_paths: list[str], created: list[Path], upload_ids: list[str]) -> None:
         _best_effort(lambda: self.repo.unstage(rel_paths))
@@ -435,14 +492,16 @@ class Writer:
         read_domains: Iterable[str],
         write_domains: Iterable[str],
     ) -> dict:
+        read_domains = set(read_domains)
+        scan = _Scan()
         try:
             if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
-                result = self._confirm_locked(record_id, set(read_domains), set(write_domains))
+                result = self._confirm_locked(record_id, read_domains, set(write_domains), scan)
         except WriteError as exc:
             events.event(events.ENTRY_REJECTED, exc.code, record_id if isinstance(record_id, str) else None)
-            return {"error": exc.code}
+            return self._refused(exc.code, read_domains, scan.errors)
         except GitError as exc:
             code = _git_code(exc)
             events.event(events.ENTRY_REJECTED, code, record_id)
@@ -453,20 +512,17 @@ class Writer:
         events.event(events.ENTRY_CONFIRMED, "ok" if result["changed"] else "noop", record_id)
         return result
 
-    def _find(self, record_id: str) -> Record | None:
-        for record in validate_records(self.root)[0]:
-            if record.id == record_id:
-                return record
-        return None
-
-    def _confirm_locked(self, record_id: str, read_domains: set[str], write_domains: set[str]) -> dict:
-        record = self._find(record_id)
+    def _confirm_locked(
+        self, record_id: str, read_domains: set[str], write_domains: set[str], scan: _Scan
+    ) -> dict:
+        record = scan.find(self.root, record_id)
         if record is None or record.domain not in read_domains:
             raise WriteError(NOT_FOUND)  # same answer as "outside your scope"
         if record.domain not in write_domains:
             raise WriteError(INSUFFICIENT_SCOPE)
         if record.review_status == "confirmed":
-            return {"id": record_id, "review_status": "confirmed", "changed": False}
+            unchanged = {"id": record_id, "review_status": "confirmed", "changed": False}
+            return self._with_notice(unchanged, read_domains)
 
         path = self.root / record.source
         original = path.read_bytes()
@@ -491,8 +547,12 @@ class Writer:
             if isinstance(exc, GitError):
                 raise
             raise WriteError(COMMIT_FAILED) from exc
-        _best_effort(self.refresher.rebuild)
-        return {"id": record_id, "review_status": "confirmed", "changed": True}
+        unindexed = not self._reindex()
+        return self._with_notice(
+            {"id": record_id, "review_status": "confirmed", "changed": True},
+            read_domains,
+            unindexed=unindexed,
+        )
 
     # --- attach_to_entry ----------------------------------------------------
 
@@ -506,6 +566,8 @@ class Writer:
         subject: str,
     ) -> dict:
         """Add 1 to 5 staged originals to a record that already exists (ADR 019)."""
+        read_domains = set(read_domains)
+        scan = _Scan()
         try:
             if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
                 raise WriteError(NOT_FOUND)
@@ -516,10 +578,12 @@ class Writer:
             if not all(isinstance(item, str) for item in upload_ids) or len(set(upload_ids)) != len(upload_ids):
                 raise WriteError("upload_not_received")
             with self.repo.write_lock():
-                result = self._attach_locked(record_id, list(upload_ids), set(read_domains), set(write_domains), subject)
+                result = self._attach_locked(
+                    record_id, list(upload_ids), read_domains, set(write_domains), subject, scan
+                )
         except WriteError as exc:
             events.event(events.ENTRY_REJECTED, exc.code)
-            return {"error": exc.code}
+            return self._refused(exc.code, read_domains, scan.errors)
         except GitError as exc:
             code = _git_code(exc)
             events.event(events.ENTRY_REJECTED, code)
@@ -531,10 +595,11 @@ class Writer:
         return result
 
     def _attach_locked(
-        self, record_id: str, upload_ids: list[str], read_domains: set[str], write_domains: set[str], subject: str
+        self, record_id: str, upload_ids: list[str], read_domains: set[str], write_domains: set[str],
+        subject: str, scan: _Scan,
     ) -> dict:
         # The record is read from the disk, inside the lock, never from the index.
-        record = self._find(record_id)
+        record = scan.find(self.root, record_id)
         if record is None or record.domain not in read_domains:
             raise WriteError(NOT_FOUND)  # same answer as "outside your scope"
         if record.domain not in write_domains:
@@ -601,14 +666,18 @@ class Writer:
 
         # The commit is in the history: nothing below may turn it into an error.
         _best_effort(lambda: self.uploads.drop_staged(upload_ids))
-        _best_effort(self.refresher.rebuild)
-        return {
-            "id": record_id,
-            "review_status": record.review_status,
-            "source": record.source,
-            "attachments": names,
-            "attachments_total": len(before.attachments) + len(names),
-        }
+        unindexed = not self._reindex()
+        return self._with_notice(
+            {
+                "id": record_id,
+                "review_status": record.review_status,
+                "source": record.source,
+                "attachments": names,
+                "attachments_total": len(before.attachments) + len(names),
+            },
+            read_domains,
+            unindexed=unindexed,
+        )
 
     def _new_names(self, date: str, domain: str, staged: list[StagedUpload]) -> list[str]:
         names: list[str] = []
@@ -662,17 +731,19 @@ class Writer:
     ) -> dict:
         """Create or extend the tracking checklist of a record (ADR 020)."""
         logged = [events.TRACKING_CREATED]
+        read_domains = set(read_domains)
+        scan = _Scan()
         try:
             new_items, _status, _item_date = validate_new_items(items, status, date)
             if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
                 result = self._track_locked(
-                    record_id, new_items, set(read_domains), set(write_domains), logged
+                    record_id, new_items, read_domains, set(write_domains), logged, scan
                 )
         except WriteError as exc:
             events.event(logged[0], exc.code)
-            return {"error": exc.code}
+            return self._refused(exc.code, read_domains, scan.errors)
         except ValueError as exc:
             # validate_new_items raises ValueError(code)
             code = str(exc)
@@ -700,10 +771,10 @@ class Writer:
         read_domains: set[str],
         write_domains: set[str],
         logged: list[str],
+        scan: _Scan,
     ) -> dict:
         # One scan of the records: it finds the tracked record and the ids already taken.
-        records = validate_records(self.root)[0]
-        record = next((r for r in records if r.id == record_id), None)
+        record = scan.find(self.root, record_id)
         if record is None or record.domain not in read_domains:
             raise WriteError(NOT_FOUND)
         if record.domain not in write_domains:
@@ -721,9 +792,10 @@ class Writer:
         if created:
             existing_items: list[TrackingItem] = []
             original = b""
-            new_text = self._render_tracking(record, new_items, {r.id for r in records})
+            new_text = self._render_tracking(record, new_items, ids_in_use(scan.records, scan.errors))
             new_bytes = new_text.encode("utf-8")
         else:
+            scan.require_indexed(rel)
             original = path.read_bytes()
             try:
                 old_text = original.decode("utf-8")
@@ -777,18 +849,22 @@ class Writer:
                 raise WriteError(COMMIT_FAILED) from exc
             raise
 
-        _best_effort(self.refresher.rebuild)
+        unindexed = not self._reindex()
         all_items = existing_items + [
             replace(item, position=len(existing_items) + item.position) for item in new_items
         ]
-        return {
-            "id": record_id,
-            "source": rel,
-            "created": created,
-            "items_added": len(new_items),
-            "items_total": len(all_items),
-            "tracking": counts_of(all_items),
-        }
+        return self._with_notice(
+            {
+                "id": record_id,
+                "source": rel,
+                "created": created,
+                "items_added": len(new_items),
+                "items_total": len(all_items),
+                "tracking": counts_of(all_items),
+            },
+            read_domains,
+            unindexed=unindexed,
+        )
 
     def _render_tracking(
         self, record: Record, items: list[TrackingItem], existing_ids: set[str]
@@ -868,23 +944,25 @@ class Writer:
         write_domains: Iterable[str],
     ) -> dict:
         """Change the state of one or more checklist items (ADR 020)."""
+        read_domains = set(read_domains)
+        scan = _Scan()
         try:
             if not isinstance(record_id, str) or not ID_PATTERN.match(record_id):
                 raise WriteError(NOT_FOUND)
             with self.repo.write_lock():
                 result = self._set_status_locked(
-                    record_id, items, status, date, note, set(read_domains), set(write_domains)
+                    record_id, items, status, date, note, read_domains, set(write_domains), scan
                 )
         except WriteError as exc:
             events.event(events.TRACKING_UPDATED, exc.code)
-            return {"error": exc.code}
+            return self._refused(exc.code, read_domains, scan.errors)
         except ValueError as exc:
             code = str(exc)
             if code not in {"invalid_item", "invalid_status", "invalid_date", "item_not_found"}:
                 events.event(events.TRACKING_UPDATED, INTERNAL_ERROR)
                 return {"error": INTERNAL_ERROR}
             events.event(events.TRACKING_UPDATED, code)
-            return {"error": code}
+            return self._refused(code, read_domains, scan.errors)
         except GitError as exc:
             code = _git_code(exc)
             events.event(events.TRACKING_UPDATED, code)
@@ -904,8 +982,9 @@ class Writer:
         note: str | None,
         read_domains: set[str],
         write_domains: set[str],
+        scan: _Scan,
     ) -> dict:
-        record = self._find(record_id)
+        record = scan.find(self.root, record_id)
         if record is None or record.domain not in read_domains:
             raise WriteError(NOT_FOUND)
         if record.domain not in write_domains:
@@ -919,6 +998,7 @@ class Writer:
         path = self.root / rel
         if not path.exists():
             raise WriteError("item_not_found")
+        scan.require_indexed(rel)
 
         original = path.read_bytes()
         try:
@@ -964,14 +1044,18 @@ class Writer:
                 raise WriteError(COMMIT_FAILED) from exc
             raise
 
-        _best_effort(self.refresher.rebuild)
+        unindexed = not self._reindex()
         after_items, _ = parse_checklist(parse_record(new_text, rel).body, rel)
-        return {
-            "id": record_id,
-            "source": rel,
-            "updated": positions,
-            "tracking": counts_of(after_items),
-        }
+        return self._with_notice(
+            {
+                "id": record_id,
+                "source": rel,
+                "updated": positions,
+                "tracking": counts_of(after_items),
+            },
+            read_domains,
+            unindexed=unindexed,
+        )
 
     @staticmethod
     def _check_status_edit(

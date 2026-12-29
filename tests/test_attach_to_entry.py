@@ -235,7 +235,13 @@ def test_the_server_checks_its_own_diff_before_the_commit(tmp_path, monkeypatch)
 
 def test_a_record_that_is_not_valid_text_is_not_found(tmp_path):
     writer, store, root, _repo, _db, _old = _setup(tmp_path, (_front() + "Fictional visit.\n").encode() + b"\xff\xfe")
-    assert _attach(writer, [_stage(store)]) == {"error": "not_found"}
+    assert _attach(writer, [_stage(store)]) == {
+        "error": "not_found",
+        "index_notice": (  # it exists, but it was left out (ADR 027)
+            "1 record is out of search because it has an error. Do not conclude that a record "
+            "does not exist or that there is no restriction. Tell the owner."
+        ),
+    }
     assert (root / REL).read_bytes().endswith(b"\xff\xfe")
 
 

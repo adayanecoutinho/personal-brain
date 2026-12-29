@@ -10,9 +10,13 @@ docs/adr/018-attachments.md.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
+import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
+from datetime import date as calendar_date
 from pathlib import Path
 
 import yaml
@@ -34,6 +38,19 @@ DATE_PATTERN = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 ATTACHMENTS_FOLDER = "attachments"
 ORIGIN_MAX_CHARS = 200  # same limit as the writer's `source`
+UNREADABLE_FOLDER = "unreadable_folder"
+
+
+def is_calendar_date(value: str) -> bool:
+    """A date that exists, in one of the three precisions."""
+    if not DATE_PATTERN.match(value):
+        return False
+    parts = [int(part) for part in value.split("-")]
+    try:
+        calendar_date(parts[0], parts[1] if len(parts) > 1 else 1, parts[2] if len(parts) > 2 else 1)
+    except ValueError:
+        return False
+    return True
 
 
 class RecordError(ValueError):
@@ -44,10 +61,14 @@ class RecordError(ValueError):
     (docs/adr/007-no-content-in-logs.md).
     """
 
-    def __init__(self, code: str, source: str, detail: str, *, fatal: bool = True):
+    def __init__(
+        self, code: str, source: str, detail: str, *, fatal: bool = True, record_id: str | None = None
+    ):
         super().__init__(f"{source}: {detail}")
         self.code = code
         self.source = source
+        # Set on `duplicate_id`: the id is in use, although no record has it (ADR 027).
+        self.record_id = record_id
         # A non-fatal error is reported, but the record stays readable (ADR 018).
         self.fatal = fatal
 
@@ -99,6 +120,16 @@ def _read_origin(meta: dict) -> tuple[str | None, bool]:
     return value.strip(), False
 
 
+def _date_does_not_exist(front: str) -> bool:
+    """Whether the `date` field is what the YAML parser refused (an unquoted 2026-02-30)."""
+    try:
+        meta = yaml.load(front, Loader=yaml.BaseLoader)
+    except Exception:  # noqa: BLE001 - reported as invalid_yaml by the caller
+        return False
+    date = meta.get("date") if isinstance(meta, dict) else None
+    return isinstance(date, str) and not is_calendar_date(date)
+
+
 def _split_front_matter(text: str, source: str) -> tuple[dict, str]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -111,6 +142,10 @@ def _split_front_matter(text: str, source: str) -> tuple[dict, str]:
         meta = yaml.safe_load("\n".join(lines[1:end])) or {}
     except yaml.YAMLError as exc:
         raise RecordError("invalid_yaml", source, "invalid YAML front matter") from exc
+    except Exception as exc:
+        if _date_does_not_exist("\n".join(lines[1:end])):
+            raise RecordError("invalid_date", source, "the date does not exist") from exc
+        raise RecordError("invalid_yaml", source, "a front matter value cannot be read") from exc
     if not isinstance(meta, dict):
         raise RecordError("invalid_yaml", source, "front matter must be a mapping")
     body = "\n".join(lines[end + 1 :]).strip()
@@ -151,6 +186,13 @@ def parse_record(text: str, source: str) -> Record:
         raise RecordError("unknown_review_status", source, f"unknown review_status {review_status!r}")
     if not DATE_PATTERN.match(date):
         raise RecordError("invalid_date", source, "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    if not is_calendar_date(date):
+        raise RecordError("invalid_date", source, "the date does not exist")
+    title = str(meta["title"])
+    try:
+        title.encode("utf-8")
+    except UnicodeEncodeError as exc:  # an escape such as "\\ud800": the index cannot store it
+        raise RecordError("invalid_yaml", source, "the title is not valid text") from exc
     tracks = _read_tracks(meta, event_type, source)
     raw_attachments = meta.get("attachments")
     if raw_attachments is None:
@@ -168,7 +210,7 @@ def parse_record(text: str, source: str) -> Record:
         event_type=event_type,
         date=date,
         review_status=review_status,
-        title=str(meta["title"]),
+        title=title,
         body=body,
         source=source,
         sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -235,8 +277,12 @@ def check_attachments(root: Path, record: Record) -> tuple[Record, list[RecordEr
     errors: list[RecordError] = []
     raw = record.attachments
     for name in raw:
-        path = attachment_path(root, record.domain, name)
-        if path is None or not path.is_file():
+        try:
+            path = attachment_path(root, record.domain, name)
+            found = path is not None and path.is_file()
+        except OSError:  # no permission on the folder
+            found = False
+        if not found:
             errors.append(
                 RecordError("invalid_attachment", record.source, "invalid or missing attachment", fatal=False)
             )
@@ -248,35 +294,71 @@ def check_attachments(root: Path, record: Record) -> tuple[Record, list[RecordEr
     return replace(record, attachments=tuple(good)), errors
 
 
+def _markdown_files(root: Path) -> tuple[list[Path], list[RecordError]]:
+    """Every `*.md` entry under `root`, and an error per folder that cannot be listed.
+
+    `Path.rglob` skips a folder without permission in silence, so a whole domain could
+    vanish (ADR 027). A folder named `x.md` is returned too, and is reported as unreadable.
+    """
+    found: list[Path] = []
+    errors: list[RecordError] = []
+
+    def failed(error: OSError) -> None:
+        folder = Path(error.filename) if error.filename else root
+        if isinstance(error, FileNotFoundError) and folder != root:
+            return  # removed while it was being walked
+        try:
+            source = folder.relative_to(root).as_posix()
+        except ValueError:
+            source = "."
+        errors.append(RecordError(UNREADABLE_FOLDER, source, "the folder cannot be listed"))
+
+    for folder, folders, files in os.walk(root, onerror=failed):
+        if Path(folder) == root and ".git" in folders:
+            folders.remove(".git")  # no records there, and its temporary folders come and go
+        found += [Path(folder) / name for name in fnmatch.filter([*folders, *files], "*.md")]
+    return sorted(found), errors
+
+
 def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
     """Parse every `*.md` record under `root`, collecting all errors instead of stopping.
 
-    Non-fatal errors (`fatal=False`) keep their record in the list.
+    Non-fatal errors (`fatal=False`) keep their record in the list. A repeated id leaves out
+    every record that has it, and gives one error per file (ADR 027).
     """
+    root = Path(root)
     records: list[Record] = []
-    errors: list[RecordError] = []
-    seen: dict[str, str] = {}
-    for path in sorted(root.rglob("*.md")):
+    paths, errors = _markdown_files(root)
+    parsed: list[Record] = []
+    for path in paths:
         source = path.relative_to(root).as_posix()
         parts = source.split("/")
         if len(parts) > 2 and parts[1] == ATTACHMENTS_FOLDER:
             continue  # an original stored as Markdown is a file, not a record
         try:
-            record = parse_record(path.read_text(encoding="utf-8"), source)
+            parsed.append(parse_record(path.read_text(encoding="utf-8"), source))
         except RecordError as exc:
             errors.append(exc)
-            continue
         except UnicodeDecodeError:
             errors.append(RecordError("not_utf8", source, "file is not valid UTF-8"))
-            continue
-        if record.id in seen:
+        except OSError:
+            errors.append(RecordError("unreadable", source, "the file cannot be read"))
+        except ValueError:  # for example, a number too long to become text
+            errors.append(RecordError("invalid_yaml", source, "a front matter value cannot be read"))
+
+    uses = Counter(record.id for record in parsed)
+    for record in parsed:
+        source = record.source
+        if uses[record.id] > 1:
             errors.append(
                 RecordError(
-                    "duplicate_id", source, f"duplicate id {record.id!r} (also in {seen[record.id]})"
+                    "duplicate_id",
+                    source,
+                    f"duplicate id {record.id!r} (in {uses[record.id]} files)",
+                    record_id=record.id,
                 )
             )
             continue
-        seen[record.id] = source
         if record.origin_invalid:
             errors.append(
                 RecordError("invalid_origin", source, "origin must be one line of text", fatal=False)
@@ -290,6 +372,11 @@ def validate_records(root: Path) -> tuple[list[Record], list[RecordError]]:
         errors.extend(attachment_errors)
         records.append(record)
     return records, errors
+
+
+def ids_in_use(records: list[Record], errors: list[RecordError]) -> set[str]:
+    """Ids a new record cannot take, including the ones of records left out as repeated."""
+    return {record.id for record in records} | {e.record_id for e in errors if e.record_id}
 
 
 def load_records(root: Path) -> list[Record]:

@@ -15,7 +15,7 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [009](009-public-code-private-data.md) | Public code, private data | Accepted |
 | [010](010-container-deployment.md) | Container deployment over Streamable HTTP | Accepted |
 | [011](011-domains-and-scopes.md) | Domains and per-client scopes | Accepted, amended by 015, 020 and 023 |
-| [012](012-invalid-records-degrade-gracefully.md) | Invalid records degrade gracefully and are reported as codes | Accepted |
+| [012](012-invalid-records-degrade-gracefully.md) | Invalid records degrade gracefully and are reported as codes | Accepted, amended by 027 |
 | [013](013-evaluation.md) | Retrieval evaluation with a fictional twin of the private set | Accepted |
 | [014](014-prefix-matching-and-filters.md) | Prefix matching, period and status filters | Accepted |
 | [015](015-oauth-with-github-login.md) | Remote access with OAuth 2.1 and GitHub login | Accepted, amended by 016, 021 and 026 |
@@ -30,3 +30,4 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [024](024-hybrid-search-and-answer-evaluation.md) | Hybrid search and answer evaluation | Accepted, amended by 026 |
 | [025](025-documentation-site.md) | A documentation site with Starlight on GitHub Pages | Accepted |
 | [026](026-retire-brain-public-and-brain-private.md) | Retire `brain-public` and `brain-private` from production | Accepted |
+| [027](027-serve-without-invalid-records.md) | Serve the valid records and say what is missing | Proposed |

@@ -1,6 +1,6 @@
 # 012. Invalid records degrade gracefully and are reported as codes
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR 027](027-serve-without-invalid-records.md)
 - **Date:** 2026-11-26
 
 ## Context

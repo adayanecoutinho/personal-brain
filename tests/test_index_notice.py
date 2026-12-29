@@ -301,6 +301,21 @@ def test_a_lack_of_memory_is_not_blamed_on_the_file(live, monkeypatch, step):
     assert live.refresher.rebuild() is False
 
 
+def test_a_lack_of_memory_inside_the_yaml_parser_is_not_blamed_on_the_file(live, monkeypatch):
+    put_good(live.root)
+    real = records_module._FrontMatterLoader.compose_node
+
+    def fails(self, *args):
+        if "good-note" in self.buffer:
+            raise MemoryError
+        return real(self, *args)
+
+    monkeypatch.setattr(records_module._FrontMatterLoader, "compose_node", fails)
+    with pytest.raises(MemoryError):
+        validate_records(live.root)
+    assert live.refresher.rebuild() is False
+
+
 @pytest.mark.parametrize("step", ["parse_record", "check_attachments"])
 def test_an_unexpected_failure_on_one_file_is_an_error_of_that_file(live, monkeypatch, step):
     put_good(live.root)

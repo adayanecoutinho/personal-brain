@@ -14,16 +14,16 @@ Each ADR records one decision: the context, what was decided, the alternatives c
 | [008](008-tunnel-before-oauth.md) | Tunnel-only access until OAuth exists | Accepted, amended by 015 and 026 |
 | [009](009-public-code-private-data.md) | Public code, private data | Accepted |
 | [010](010-container-deployment.md) | Container deployment over Streamable HTTP | Accepted |
-| [011](011-domains-and-scopes.md) | Domains and per-client scopes | Accepted, amended by 015, 020 and 023 |
+| [011](011-domains-and-scopes.md) | Domains and per-client scopes | Accepted, amended by 015, 020, 023 and 027 |
 | [012](012-invalid-records-degrade-gracefully.md) | Invalid records degrade gracefully and are reported as codes | Accepted, amended by 027 |
 | [013](013-evaluation.md) | Retrieval evaluation with a fictional twin of the private set | Accepted |
 | [014](014-prefix-matching-and-filters.md) | Prefix matching, period and status filters | Accepted |
 | [015](015-oauth-with-github-login.md) | Remote access with OAuth 2.1 and GitHub login | Accepted, amended by 016, 021 and 026 |
 | [016](016-refresh-grace-without-stored-tokens.md) | Refresh grace window without stored tokens | Accepted |
-| [017](017-writes-from-chat.md) | Writes from chat: add_entry and confirm_entry | Accepted, amended by 018, 019, 020, 021 and 026 |
+| [017](017-writes-from-chat.md) | Writes from chat: add_entry and confirm_entry | Accepted, amended by 018, 019, 020, 021, 026 and 027 |
 | [018](018-attachments.md) | Original files: upload and download links | Accepted, amended by 019 |
 | [019](019-attach-to-existing-record.md) | Attach an original to an existing record | Accepted |
-| [020](020-tracking-what-was-done.md) | Tracking what was done: a checklist next to the record | Accepted, amended by 023 |
+| [020](020-tracking-what-was-done.md) | Tracking what was done: a checklist next to the record | Accepted, amended by 023 and 027 |
 | [021](021-gateway-backend-mode.md) | Gateway backend mode with signed identity | Accepted, amended by 022 and 026 |
 | [022](022-attachments-through-the-gateway.md) | Attachments through the gateway | Accepted, amended by 026 |
 | [023](023-studies-domain.md) | A studies domain for study notes | Accepted |

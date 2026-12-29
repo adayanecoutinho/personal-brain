@@ -163,7 +163,9 @@ So before going back, the older version must be tried on the current records, an
 
 **The text.** One more text goes between the two closing sentences, after `Do not conclude that a record does not exist or that there is no restriction.` and before `Tell the owner.`:
 
-> Until this is fixed, do not say or imply that an activity, a medicine or a food is safe or allowed for the owner, not even with conditions, and do not give instructions for doing or taking it. What the owner remembers or feels does not replace a record. Say that you cannot confirm it from the records. You may quote a record, but not as permission. Do not tell the owner to stop a medicine in use.
+> Until this is fixed, do not say or imply that an activity, a medicine or a food is safe or allowed for the owner, not even with conditions, and do not give instructions for doing or taking it. What the owner remembers or feels does not replace a record. Say that you cannot confirm it from the records. You may quote a record, but not as permission. This notice alone is not a reason to tell the owner to stop a medicine in use.
+
+The last sentence has a condition, "this notice alone", because a flat ban would contradict a valid record that says a medicine was suspended, and would get in the way after a severe reaction.
 
 **When.** It appears once, when any of these lines asks for it. "Reads" means the domains the caller may read, never the ones it may write, also in the answer of a write.
 

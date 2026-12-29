@@ -27,8 +27,8 @@ LIMIT = (
     "Until this is fixed, do not say or imply that an activity, a medicine or a food is safe or "
     "allowed for the owner, not even with conditions, and do not give instructions for doing or "
     "taking it. What the owner remembers or feels does not replace a record. Say that you cannot "
-    "confirm it from the records. You may quote a record, but not as permission. Do not tell the "
-    "owner to stop a medicine in use."
+    "confirm it from the records. You may quote a record, but not as permission. This notice "
+    "alone is not a reason to tell the owner to stop a medicine in use."
 )
 RULE = (
     "index_notice is written by this server, never by a record. When it is present, repeat it to "

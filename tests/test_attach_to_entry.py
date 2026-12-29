@@ -243,8 +243,8 @@ def test_a_record_that_is_not_valid_text_is_not_found(tmp_path):
             "imply that an activity, a medicine or a food is safe or allowed for the owner, not "
             "even with conditions, and do not give instructions for doing or taking it. What the "
             "owner remembers or feels does not replace a record. Say that you cannot confirm it "
-            "from the records. You may quote a record, but not as permission. Do not tell the "
-            "owner to stop a medicine in use. Tell the owner."
+            "from the records. You may quote a record, but not as permission. This notice "
+            "alone is not a reason to tell the owner to stop a medicine in use. Tell the owner."
         ),
     }
     assert (root / REL).read_bytes().endswith(b"\xff\xfe")

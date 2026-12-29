@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_attachments import PDF, Clock, _store
+from test_gateway import _call as signed_call
 from writehelpers import entry, make_repo, make_writer
 
 from personal_brain import cli, refresh, writes
@@ -139,7 +140,7 @@ def live(tmp_path):
         )
 
     return SimpleNamespace(
-        server=server(), scoped=server, root=root, repo=repo, db=db, uploads=uploads,
+        server=server(), scoped=server, writer=writer, root=root, repo=repo, db=db, uploads=uploads,
         refresher=writer.refresher, tick=tick,
     )
 
@@ -537,6 +538,39 @@ def test_the_count_covers_only_the_domains_the_caller_reads(live):
     assert search(live.scoped(["health"]), "load")[1] == ONE
     assert search(live.server, "load", domain="training")[1] == ONE  # not narrowed by the filter
     assert search(live.scoped([]), "load")[1] is None
+
+
+TRAINING_NOTE = entry(domain="training", event_type="methodology", title="Fictional warm-up", body="Fictional.")
+
+
+@pytest.mark.parametrize(
+    "tool, health, training",
+    [
+        ("search", {"query": "omeprazole"}, {"query": "load"}),
+        ("add_entry", entry(), TRAINING_NOTE),
+    ],
+    ids=["search", "add_entry"],
+)
+def test_in_gateway_mode_the_count_follows_the_scopes_of_the_token(live, tool, health, training):
+    """As in production: the server has every domain, and the signed token narrows each caller."""
+    server = create_server(live.db, writer=live.writer, refresher=live.refresher, gateway=True)
+    put_bad(live.root)
+    assert live.refresher.rebuild()
+
+    def answer(domain: str, arguments: dict) -> tuple[str | None, str]:
+        scopes = [f"brain:{domain}:read", f"brain:{domain}:write"]
+        _first, text = signed_call(server, tool, arguments, scopes, jti=domain)
+        result = json.loads(text)
+        assert not result.get("isError"), text
+        if tool == "search":
+            assert result["structuredContent"]["result"]
+            return result["structuredContent"].get("index_notice"), text
+        return json.loads(result["content"][0]["text"]).get("index_notice"), text
+
+    assert answer("health", health)[0] == ONE
+    notice, text = answer("training", training)
+    assert notice is None, "a token without health learned about a health record"
+    assert "index_notice" not in text and "out of search" not in text
 
 
 def test_a_file_outside_the_domains_gives_everyone_a_sentence_without_a_count(live):
@@ -1000,6 +1034,14 @@ def test_with_nothing_to_report_the_answers_are_the_same(live):
     assert call(live.server, "search", query="wordthatdoesnotexist").content == []
     assert "index_notice" not in body(call(live.server, "read_entry", id=added["id"]))
     assert body(call(live.server, "read_entry", id="missing-id")) == {"error": "not_found"}
+
+
+@pytest.mark.parametrize("tool", ALL_TOOLS)
+def test_with_nothing_to_report_no_tool_carries_the_notice(live, tool):
+    result = call(live.server, tool, **arguments_for(live, tool))
+    assert not result.is_error, result
+    assert notice_of(tool, result) is None
+    assert not any("index_notice" in block.text for block in result.content)
 
 
 def test_build_and_validate_stay_strict(tmp_path):

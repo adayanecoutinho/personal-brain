@@ -18,10 +18,17 @@ SAVED_NOT_INDEXED = (
 )
 OUT_OF_DATE = "Search is out of date: recent records and changes may not appear."
 OUTSIDE_FOLDERS = "Something stored outside the known folders is not in search."
-CLOSING = (
-    "Do not conclude that a record does not exist or that there is no restriction. "
-    "Tell the owner."
+NO_CONCLUSION = "Do not conclude that a record does not exist or that there is no restriction."
+# Only when what is missing can be a health or a training record (ADR 027, amendment).
+NO_CLEARANCE = (
+    "Until this is fixed, do not say or imply that an activity, a medicine or a food is safe or "
+    "allowed for the owner, not even with conditions, and do not give instructions for doing or "
+    "taking it. What the owner remembers or feels does not replace a record. Say that you cannot "
+    "confirm it from the records. You may quote a record, but not as permission. Do not tell the "
+    "owner to stop a medicine in use."
 )
+TELL_OWNER = "Tell the owner."
+CLEARANCE_DOMAINS = frozenset({"health", "training"})
 
 NO_DOMAIN = ""  # a file outside the known folders: no scope can own it
 
@@ -64,6 +71,7 @@ def index_notice(
 ) -> str | None:
     """The text for a caller that may read `domains` (None: all of them), or None.
 
+    `domains` are always the ones the caller reads, also in the answer of a write.
     `unindexed` means that the write of this answer is committed but not in the index.
     """
     readable = DOMAINS if domains is None else set(domains)
@@ -80,6 +88,17 @@ def index_notice(
         sentences.append("1 record is out of search because it has an error.")
     elif count:
         sentences.append(f"{count} records are out of search because they have errors.")
-    if any(domain == NO_DOMAIN for domain, _code, _n in rows):
+    outside = any(domain == NO_DOMAIN for domain, _code, _n in rows)
+    if outside:
         sentences.append(OUTSIDE_FOLDERS)
-    return " ".join([*sentences, CLOSING]) if sentences else None
+    if not sentences:
+        return None
+    # Not tied to the sentences above: a write that search does not show is the same failure as
+    # an index out of date. When nobody knows which domain is missing something, only what the
+    # caller reads counts, so the text never tells where an error is.
+    sensitive = CLEARANCE_DOMAINS & readable
+    unknown_loss = unindexed or out_of_date or skipped is None or outside
+    limited = bool(sensitive) and (
+        unknown_loss or any(domain in sensitive for domain, _code, _n in rows)
+    )
+    return " ".join([*sentences, NO_CONCLUSION, *([NO_CLEARANCE] if limited else []), TELL_OWNER])

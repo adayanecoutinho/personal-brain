@@ -440,7 +440,10 @@ something is stored outside the known folders, or search is out of date. The log
 | `SERVING_PREVIOUS_INDEX` | The rebuild at start failed. The service tries again by itself |
 
 Until it is fixed, do not trust an empty answer. A training restriction can be among the
-records left out.
+records left out. When a health or a training record can be missing, the notice also tells
+the assistant not to say that an activity, a medicine or a food is safe or allowed, even
+when the question is about something else. That stops when the notice goes away. The text
+lowers the risk and does not guarantee what the assistant says.
 
 **Outside the backup windows.** Do everything below outside them. The fix writes to the
 data repository, and a disposable container can confuse the check that a backup makes of

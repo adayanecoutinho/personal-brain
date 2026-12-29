@@ -227,8 +227,12 @@ docker logs <container> 2>&1 | grep -E '^(indexed |INDEX_|SERVING_PREVIOUS_INDEX
   saved since then;
 - there is `SERVING_PREVIOUS_INDEX`, `INDEX_MASS_INVALID` or `INDEX_REBUILD_FAILED`
   ([section 5](#5-some-records-are-out-of-search) says what each one means);
-- after the client is reconnected, the description of the search tool does not mention
-  `index_notice`. An image from before ADR 027 never does.
+- the description of the search tool, as the client shows it, does not have the words
+  `Also follow the limits it sets`. If they are missing, restart the gateway and reconnect
+  the client, then look again. Finding only `index_notice` is not enough: the older rule has
+  it too. An image from before the
+  [amendment of ADR 027](adr/027-serve-without-invalid-records.md#amendment-2026-12-29-the-notice-forbids-any-clearance)
+  never has these words.
 
 **Steps.**
 

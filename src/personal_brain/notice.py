@@ -17,6 +17,19 @@ SAVED_NOT_INDEXED = (
     "This change was saved, but search does not show it yet. Do not save it again."
 )
 OUT_OF_DATE = "Search is out of date: recent records and changes may not appear."
+# Only when the last rebuild stopped because most files are invalid (ADR 027, amendment of
+# 2026-12-30): one text in place of OUT_OF_DATE, the other after SAVED_NOT_INDEXED.
+MASS_INVALID_OUT_OF_DATE = (
+    "Search is out of date because most stored records have errors or are in the wrong place. "
+    "Waiting does not fix it: recent records and changes will not appear until this is fixed. If "
+    "an earlier answer from this server said that a change was saved, it was saved then, even if "
+    "it cannot be found now. Do not save it again, now or later, just because it cannot be found."
+)
+MASS_INVALID_NOT_INDEXED = (
+    "Most stored records have errors or are in the wrong place, and waiting does not fix it: the "
+    "change will not appear until this is fixed. Do not save it again later just because it "
+    "cannot be found."
+)
 OUTSIDE_FOLDERS = "Something stored outside the known folders is not in search."
 NO_CONCLUSION = "Do not conclude that a record does not exist or that there is no restriction."
 # Only when what is missing can be a health or a training record (ADR 027, amendment).
@@ -68,11 +81,13 @@ def index_notice(
     *,
     out_of_date: bool = False,
     unindexed: bool = False,
+    mass_invalid: bool = False,
 ) -> str | None:
     """The text for a caller that may read `domains` (None: all of them), or None.
 
     `domains` are always the ones the caller reads, also in the answer of a write.
     `unindexed` means that the write of this answer is committed but not in the index.
+    `mass_invalid` is why the index is out of date: it only chooses the text.
     """
     readable = DOMAINS if domains is None else set(domains)
     if not readable:
@@ -80,8 +95,10 @@ def index_notice(
     sentences = []
     if unindexed:
         sentences.append(SAVED_NOT_INDEXED)
+        if mass_invalid:
+            sentences.append(MASS_INVALID_NOT_INDEXED)
     elif out_of_date or skipped is None:
-        sentences.append(OUT_OF_DATE)
+        sentences.append(MASS_INVALID_OUT_OF_DATE if mass_invalid else OUT_OF_DATE)
     rows = skipped or []
     count = sum(n for domain, _code, n in rows if domain in readable)
     if count == 1:

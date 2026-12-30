@@ -1,10 +1,10 @@
 # 027. Serve the valid records and say what is missing
 
-- **Status:** Accepted, amended on 2026-12-29 ([the notice also forbids any clearance](#amendment-2026-12-29-the-notice-forbids-any-clearance))
+- **Status:** Accepted, amended on 2026-12-29 ([the notice also forbids any clearance](#amendment-2026-12-29-the-notice-forbids-any-clearance)) and on 2026-12-30 ([the notice gives the cause when most records are invalid](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid))
 - **Date:** 2026-12-29
 - **Amends:**
   - [ADR 012](012-invalid-records-degrade-gracefully.md): in `serve`, validation is no longer all-or-nothing, and the alternative rejected there is accepted, with a notice;
-  - [ADR 011](011-domains-and-scopes.md): one deliberate exception to "out of scope looks like missing" (section 5);
+  - [ADR 011](011-domains-and-scopes.md): two deliberate exceptions to "out of scope looks like missing" (section 5 and the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid));
   - [ADR 017](017-writes-from-chat.md), section 5: a failed rebuild is tried again without a new commit;
   - [ADR 020](020-tracking-what-was-done.md), section 7: `invalid_record` also covers a well-formed checklist that was left out of the index.
 - **Builds on:** [ADR 003](003-sqlite-fts5-index.md) (atomic rebuild), [ADR 007](007-no-content-in-logs.md) (no content in logs)
@@ -41,9 +41,9 @@ ADR 012 made validation all-or-nothing: one invalid record, and the index does n
 **If there are more invalid records than valid ones, the index is not replaced.** The previous one keeps serving, with the out-of-date notice. Without a previous index, the server does not start. This guards against a wrong folder or a format change that breaks most records at once.
 
 - **The count is per file and covers the whole repository.** Invalid means any fatal error, every file of a repeated id, and files outside the known folders.
-- **Every client gets the out-of-date sentence,** even when all the invalid records are in one domain that the client cannot read. The index is old for everyone. The sentence has no count and does not say which domain.
+- **Every client gets the out-of-date sentence,** even when all the invalid records are in one domain that the client cannot read. The index is old for everyone. The sentence has no count and does not say which domain. Since the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid), it says that most records are invalid.
 - **A tie replaces the index.** An empty folder is still a valid, empty memory.
-- **Writes are still allowed.** The answer says that the change was saved and that search does not show it yet.
+- **Writes are still allowed.** The answer says that the change was saved and that search does not show it yet. Since the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid), it also says that waiting does not fix it.
 - **The log has its own line,** `INDEX_MASS_INVALID`, with the two counts, so the guard is not confused with a common failure.
 
 **A limit remains.** A small domain can be entirely invalid without reaching the guard, for example every training restriction in a repository with many health records. There, the count in the notice is the signal.
@@ -89,6 +89,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 |---|---|
 | The write was committed, but the index could not be rebuilt | `This change was saved, but search does not show it yet. Do not save it again.` |
 | The index is older than the repository, in any other answer | `Search is out of date: recent records and changes may not appear.` |
+| Either of the two cases above, when the last rebuild found more invalid records than valid ones | The two texts of the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid) |
 | One record left out | `1 record is out of search because it has an error.` |
 | Several records left out | `N records are out of search because they have errors.`, with the number in place of N |
 | A file outside the known folders | `Something stored outside the known folders is not in search.` |
@@ -103,6 +104,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 ### 6. Out of date, retries and the end of a notice
 
 - **The index is out of date when the last rebuild failed,** or when it has no table of records left out, which means that an older version built it.
+- **The reason of the last failure is kept in memory** (since the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid)): most records invalid, or anything else.
 - **A failed rebuild is tried again on a later call, at most once every 30 seconds,** even without a new commit. A persistent failure must not rebuild the index on every query. Any failure counts, including one that the code does not expect: it is logged by its class name only, and never reaches the caller as an error.
 - **A start that failed to rebuild no longer marks the index as current.** Today it does, and nothing is tried again until the next commit.
 - **The notice ends at the next successful rebuild:** after a commit, a write from the chat, or a restart. Fixing the file without a commit does not trigger one.
@@ -191,3 +193,44 @@ The descriptions do not copy the text of the notice.
 - **A client that reads only `training` does not get the text when the error is in `health`.** The assistant can then clear an exercise with no warning. A notice there would reveal that a health record exists.
 - **Any health or training record with an error blocks every clearance until it is fixed,** even when the record has nothing to do with the question. This is one more reason to fix records instead of tolerating them.
 - **The text lowers the risk. It does not guarantee what the assistant does.** The server controls the answer of the tool, not what the model says next.
+
+## Amendment (2026-12-30): the notice gives the cause when most records are invalid
+
+**Why.** With more invalid records than valid ones, the previous index stays (section 2), and the notice only said that search was out of date. In a test conversation with fictional records, the assistant saved a change once, concluded that waiting was enough, and suggested saving it again later. Waiting does not fix this failure, and a second save leaves a duplicate, because no tool deletes a record.
+
+**When.** Only when the last rebuild of the index stopped because of the guard of section 2. After any other failure, the text does not change.
+
+**The text.** This one takes the place of `Search is out of date: recent records and changes may not appear.`:
+
+> Search is out of date because most stored records have errors or are in the wrong place. Waiting does not fix it: recent records and changes will not appear until this is fixed. If an earlier answer from this server said that a change was saved, it was saved then, even if it cannot be found now. Do not save it again, now or later, just because it cannot be found.
+
+This one goes in the answer of a write that search does not show yet, right after `This change was saved, but search does not show it yet. Do not save it again.`, which stays:
+
+> Most stored records have errors or are in the wrong place, and waiting does not fix it: the change will not appear until this is fixed. Do not save it again later just because it cannot be found.
+
+The rest of the notice, its order and the rule in the tool descriptions do not change.
+
+**Where the cause lives.** In memory only, in one field of `IndexRefresher`: empty, `mass_invalid` or `other`. Whether the index is out of date is derived from it, so the two can never disagree.
+
+- **It is set when a rebuild fails,** by the class of the error and never by the text of the log.
+- **It is cleared when a rebuild works,** or when the index is marked as current.
+- **Each answer reads it once, before it opens the index.** Another rebuild in the middle of the answer cannot give it a wrong cause.
+- **Nothing is written** to the index or to a file. A restart rebuilds, and finds the cause again.
+- **A fix without a commit also ends this notice,** at the first call after the 30 seconds of section 6, because a failed rebuild is tried again without a new commit.
+
+**Precedence.**
+
+| Case | Text |
+|---|---|
+| An index from an older version, and most records invalid | The first text |
+| A refused write whose scan of the disk finds a folder that cannot be listed | The general out-of-date sentence: that scan is newer than the cause in memory |
+| A write that was saved, and the rebuild failed for another reason | Only the sentence that was already there, without the second text |
+| A refused write, when the last rebuild already found most records invalid | The first text and the count from the disk, as before |
+| A refused write, when most records are invalid on the disk and no rebuild has found it yet | The count from the disk, as before, without the cause |
+
+**A second deliberate exception to ADR 011.** Every caller that can read some domain gets the same text, whatever domain has the errors. A caller that reads only some of the domains then learns that the whole repository has more invalid files than valid ones, and can conclude that the errors are outside what it reads. The text has no count, name, code or domain. I accept that, because the index is old for that caller too, and without the cause its assistant can suggest saving again.
+
+**Limits.**
+
+- **When search is out of date for another reason, a read still does not say not to save again.** Only the answer of the write says it.
+- **The text lowers the risk. It does not guarantee what the assistant does.**

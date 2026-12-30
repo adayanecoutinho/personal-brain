@@ -41,6 +41,19 @@ TWO = f"2 records are out of search because they have errors. {CLOSING}"
 OUTSIDE = f"Something stored outside the known folders is not in search. {CLOSING}"
 OUT_OF_DATE = f"Search is out of date: recent records and changes may not appear. {CLOSING}"
 SAVED = f"This change was saved, but search does not show it yet. Do not save it again. {CLOSING}"
+# When most records are invalid (the amendment of 2026-12-30).
+MASS_OUT_OF_DATE = (
+    "Search is out of date because most stored records have errors or are in the wrong place. "
+    "Waiting does not fix it: recent records and changes will not appear until this is fixed. If "
+    "an earlier answer from this server said that a change was saved, it was saved then, even if "
+    "it cannot be found now. Do not save it again, now or later, just because it cannot be found. "
+    f"{CLOSING}"
+)
+MASS_SAVED = (
+    f"{SAVED.removesuffix(CLOSING)}Most stored records have errors or are in the wrong place, and "
+    "waiting does not fix it: the change will not appear until this is fixed. Do not save it "
+    f"again later just because it cannot be found. {CLOSING}"
+)
 
 PRESCRIPTION = "rx-2026-05-08-vitamin-d"  # has a checklist
 FOLLOW_UP = "fu-2026-05-allergy"  # has none, and is pending
@@ -689,7 +702,7 @@ def test_more_invalid_than_valid_keeps_the_previous_index(live, capsys):
     commit(live.repo)
     live.tick()
     results, notice = search(live.server, "omeprazole")
-    assert ids(results) == before and notice == OUT_OF_DATE
+    assert ids(results) == before and notice == MASS_OUT_OF_DATE
     live.tick()
     search(live.server, "omeprazole")
     err = capsys.readouterr().err
@@ -702,9 +715,9 @@ def test_a_write_with_every_record_invalid_does_not_replace_the_index(live):
     spoil_most(live.root)
     next(live.root.rglob("*.md")).write_text("no front matter", encoding="utf-8")
     added = body(call(live.server, "add_entry", **entry()))
-    assert added["review_status"] == "pending" and added["index_notice"] == SAVED
+    assert added["review_status"] == "pending" and added["index_notice"] == MASS_SAVED
     results, notice = search(live.server, "omeprazole")
-    assert ids(results) == before and notice == OUT_OF_DATE
+    assert ids(results) == before and notice == MASS_OUT_OF_DATE
 
 
 @pytest.mark.parametrize("invalid, replaced", [(2, True), (3, False)], ids=["tie", "one_more"])
@@ -990,7 +1003,7 @@ def test_serve_with_more_invalid_than_valid(tmp_path, monkeypatch, capsys, previ
         return
     assert code == 0 and "SERVING_PREVIOUS_INDEX" in err
     results, notice = search(create_server(db, refresher=refresher), "omeprazole")
-    assert results and notice == OUT_OF_DATE
+    assert results and notice == MASS_OUT_OF_DATE
 
 
 def test_a_start_that_failed_is_tried_again(tmp_path, monkeypatch, capsys):

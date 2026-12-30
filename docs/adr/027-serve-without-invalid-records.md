@@ -107,7 +107,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 - **The reason of the last failure is kept in memory** (since the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid)): most records invalid, or anything else.
 - **A failed rebuild is tried again on a later call, at most once every 30 seconds,** even without a new commit. A persistent failure must not rebuild the index on every query. Any failure counts, including one that the code does not expect: it is logged by its class name only, and never reaches the caller as an error.
 - **A start that failed to rebuild no longer marks the index as current.** Today it does, and nothing is tried again until the next commit.
-- **The notice ends at the next successful rebuild:** after a commit, a write from the chat, or a restart. Fixing the file without a commit does not trigger one.
+- **The notice ends at the next successful rebuild:** after a commit, a write from the chat, or a restart. Fixing the file without a commit does not trigger one, unless the last rebuild failed: the next read, after the 30 seconds, then tries again without a new commit.
 - **Log:** `INDEX_NOTES_SKIPPED` for the records left out, `INDEX_MASS_INVALID` for the guard of section 2 and `INDEX_REBUILD_FAILED` for any other failure. `SUMMARY_FAILED` means that the count printed at start failed. Codes, counts and class names only, and a line is written only when it changes.
 
 ## Alternatives considered
@@ -222,7 +222,7 @@ The rest of the notice, its order and the rule in the tool descriptions do not c
 - **It is cleared when a rebuild works,** or when the index is marked as current.
 - **Each answer reads it once, before it opens the index.** Another rebuild in the middle of the answer cannot give it a wrong cause.
 - **Nothing is written** to the index or to a file. A restart rebuilds, and finds the cause again.
-- **A fix without a commit also ends this notice,** at the first call after the 30 seconds of section 6, because a failed rebuild is tried again without a new commit.
+- **A fix without a commit also ends this notice,** at the first read (`search`, `read_entry`, `open_items` or `create_download_link`) after the 30 seconds of section 6, or right after a write that was saved. A refused write, or a confirmation that changes nothing, does not try the rebuild again: it uses the cause in memory.
 
 **Precedence.**
 

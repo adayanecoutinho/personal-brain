@@ -609,8 +609,9 @@ as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
 
 **When the notice goes away.** At the next rebuild that works: within 30 seconds of the
 commit, on the next call, or right after a write from the chat or a restart. Fixing a file
-without a commit does not trigger a rebuild, except when the last one failed: it is tried
-again on the next call, at most once every 30 seconds.
+without a commit does not trigger a rebuild, except when the last one failed. It is then
+tried again on the next read, at most once every 30 seconds, or right after a write that was
+saved. A refused write does not try again, so its answer can still have the old notice.
 
 **Try an image from before ADR 027 before going back to it.** An image that has ADR 027 does
 not need this: it starts with the valid records, unless there are more invalid ones than

@@ -430,7 +430,10 @@ exists only in the damaged folder. Recover those commits from that folder (step
 ## 5. Some records are out of search
 
 **How you notice.** The assistant repeats a notice: some records are out of search,
-something is stored outside the known folders, or search is out of date. The log of
+something is stored outside the known folders, or search is out of date. When search is out
+of date, do not save again what was already saved. If the notice says that most stored
+records have errors or are in the wrong place, waiting does not fix it: look for
+`INDEX_MASS_INVALID`. The log of
 `brain-gateway` has one of these lines, with codes and counts only
 ([ADR 027](adr/027-serve-without-invalid-records.md)):
 
@@ -606,7 +609,9 @@ as_service git -C <data repository> status --porcelain 2>/dev/null | wc -l
 
 **When the notice goes away.** At the next rebuild that works: within 30 seconds of the
 commit, on the next call, or right after a write from the chat or a restart. Fixing a file
-without a commit does not trigger a rebuild.
+without a commit does not trigger a rebuild, except when the last one failed. It is then
+tried again on the next read, at most once every 30 seconds, or right after a write that was
+saved. A refused write does not try again, so its answer can still have the old notice.
 
 **Try an image from before ADR 027 before going back to it.** An image that has ADR 027 does
 not need this: it starts with the valid records, unless there are more invalid ones than

@@ -301,17 +301,24 @@ class Writer:
         `errors` comes from the scan of a refused write: the disk may be ahead of the index.
         """
         # Before the index is opened: a rebuild in between can only add a notice, never drop it.
-        out_of_date = self.refresher.out_of_date
+        failure = self.refresher.failure
         try:
             with reading(self.refresher.db_path) as conn:
                 skipped = read_skipped(conn)
         except sqlite3.Error:
             skipped = None
-        out_of_date = out_of_date or skipped is None
+        out_of_date = failure is not None or skipped is None
         if errors is not None:
             skipped = count_skipped(errors)
-            out_of_date = out_of_date or any(e.code == UNREADABLE_FOLDER for e in errors)
-        notice = index_notice(skipped, domains, out_of_date=out_of_date, unindexed=unindexed)
+            if any(e.code == UNREADABLE_FOLDER for e in errors):
+                out_of_date, failure = True, "other"  # this scan is newer than the last rebuild
+        notice = index_notice(
+            skipped,
+            domains,
+            out_of_date=out_of_date,
+            unindexed=unindexed,
+            mass_invalid=failure == "mass_invalid",
+        )
         return {**result, "index_notice": notice} if notice else result
 
     def _refused(self, code: str, domains: Iterable[str], errors: list[RecordError] | None) -> dict:

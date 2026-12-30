@@ -43,7 +43,7 @@ from .auth.scopes import (
 from .gateway import current_identity
 from .notice import index_notice, read_skipped
 from .records import DOMAIN_EVENT_TYPES, DOMAINS
-from .refresh import IndexRefresher
+from .refresh import Failure, IndexRefresher
 from .semantic import SemanticConfig
 from .uploads import LINK_TTL_SECONDS, UploadStore
 from .writes import INSUFFICIENT_SCOPE, NOT_FOUND, Writer
@@ -251,21 +251,26 @@ def create_server(
         else ""
     )
 
-    def _refresh() -> bool:
+    def _refresh() -> Failure | None:
         """Pick up commits from the writer, Obsidian or a restore (ADR 017, section 5).
 
-        Returns whether the index is out of date. Read it before opening the index: another
-        call may swap the file while this one reads the old one, and the answer must still
-        say so. At worst the notice is there once too often (ADR 027).
+        Returns why the index is out of date, or None. Read it once, before opening the index:
+        another call may swap the file while this one reads the old one, and the answer must
+        still say so. At worst the notice is there once too often (ADR 027).
         """
         if refresher is None:
-            return False
+            return None
         refresher.maybe_refresh()
-        return refresher.out_of_date
+        return refresher.failure
 
-    def _notice(conn, domains: list[str] | None, out_of_date: bool) -> str | None:
+    def _notice(conn, domains: list[str] | None, failure: Failure | None) -> str | None:
         # `conn` is the one that read the answer, so the count is of the same index.
-        return index_notice(read_skipped(conn), domains, out_of_date=out_of_date)
+        return index_notice(
+            read_skipped(conn),
+            domains,
+            out_of_date=failure is not None,
+            mass_invalid=failure == "mass_invalid",
+        )
 
     @server.tool(
         description=(
@@ -289,7 +294,7 @@ def create_server(
         review_status: str | None = None,
         event_type: str | None = None,
     ) -> Annotated[CallToolResult, ListAnswer]:
-        out_of_date = _refresh()
+        failure = _refresh()
         domains = _effective_request_domains(scope, auth_enabled, gateway)
         try:
             with queries.reading(db_path) as conn:
@@ -305,7 +310,7 @@ def create_server(
                     semantic=semantic,
                 )
                 # Every domain the caller reads, not only the one asked for.
-                return _listed(results, _notice(conn, domains, out_of_date))
+                return _listed(results, _notice(conn, domains, failure))
         except queries.FilterError as exc:
             return _failed({"error": "invalid_filter", "detail": str(exc)}, wrapped=True)
 
@@ -320,11 +325,11 @@ def create_server(
         annotations=READ_ONLY,
     )
     def read_entry(id: str) -> dict:
-        out_of_date = _refresh()
+        failure = _refresh()
         domains = _effective_request_domains(scope, auth_enabled, gateway)
         with queries.reading(db_path) as conn:
             entry = queries.read_entry(conn, id, domains)
-            notice = _notice(conn, domains, out_of_date)
+            notice = _notice(conn, domains, failure)
         if entry is None:
             # Same answer for "missing" and "outside your scope": existence is not leaked.
             return _failed(_noted({"error": "not_found"}, notice))
@@ -342,13 +347,13 @@ def create_server(
         annotations=READ_ONLY,
     )
     def open_items(before: str | None = None) -> Annotated[CallToolResult, ListAnswer]:
-        out_of_date = _refresh()
+        failure = _refresh()
         domains = _effective_request_domains(scope, auth_enabled, gateway)
         with queries.reading(db_path) as conn:
             items = queries.open_items(conn, domains, before=before)
             if isinstance(items, dict):
                 return _failed(items, wrapped=True)
-            return _listed(items, _notice(conn, domains, out_of_date))
+            return _listed(items, _notice(conn, domains, failure))
 
     if writer is not None:
         _register_write_tools(
@@ -569,11 +574,11 @@ def _register_write_tools(
         annotations=DOWNLOAD_LINK_ANNOTATIONS,
     )
     def create_download_link(id: str, name: str) -> dict:
-        out_of_date = refresh()
+        failure = refresh()
         domains = _effective_request_domains(scope, auth_enabled, gateway)
         with queries.reading(db_path) as conn:
             entry = queries.read_entry(conn, id, domains)
-            text = notice(conn, domains, out_of_date)
+            text = notice(conn, domains, failure)
         if entry is None or name not in {item["name"] for item in entry["attachments"]}:
             return _failed(_noted({"error": NOT_FOUND}, text))
         token = uploads.create_download(entry["id"], entry["domain"], name)

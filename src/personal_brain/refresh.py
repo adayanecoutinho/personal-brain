@@ -18,7 +18,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .gitrepo import GitRepo
 from .index import MassInvalidError, UnreadableFolderError, build_index
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 
 
 REFRESH_INTERVAL_SECONDS = 30.0
+
+# Why the last rebuild failed. Only in memory: a restart rebuilds, and finds out again.
+Failure = Literal["mass_invalid", "other"]
 
 
 class IndexRefresher:
@@ -50,16 +53,21 @@ class IndexRefresher:
         self.clock = clock
         self.semantic = semantic
         self.indexed_head: str | None = None
-        self.out_of_date = False  # the last rebuild failed: the index may be older than HEAD
+        self.failure: Failure | None = None  # of the last rebuild; None when it worked
         self.indexed_count = 0
         self._logged: dict[str, str] = {}  # last line of each kind, to log only the changes
         self._last_check = clock()
         self._lock = threading.Lock()
 
+    @property
+    def out_of_date(self) -> bool:
+        """The last rebuild failed: the index may be older than HEAD."""
+        return self.failure is not None
+
     def mark_indexed(self, head: str | None = None) -> None:
         """Record that the current index matches `head` (default: the current HEAD)."""
         self.indexed_head = head if head is not None else self.repo.head()
-        self.out_of_date = False
+        self.failure = None
         self._last_check = self.clock()
 
     def rebuild(self) -> bool:
@@ -78,10 +86,10 @@ class IndexRefresher:
                 tolerant=True,
             )
         except Exception as error:  # noqa: BLE001 - whatever it is, the previous index serves
-            self.out_of_date = True
+            self.failure = "mass_invalid" if isinstance(error, MassInvalidError) else "other"
             self._log("failure", _failure_line(error))
             return False
-        self.out_of_date = False
+        self.failure = None
         self._logged.pop("failure", None)
         self.indexed_head = head
         self._last_check = self.clock()

@@ -227,8 +227,12 @@ docker logs <container> 2>&1 | grep -E '^(indexed |INDEX_|SERVING_PREVIOUS_INDEX
   saved since then;
 - there is `SERVING_PREVIOUS_INDEX`, `INDEX_MASS_INVALID` or `INDEX_REBUILD_FAILED`
   ([section 5](#5-some-records-are-out-of-search) says what each one means);
-- after the client is reconnected, the description of the search tool does not mention
-  `index_notice`. An image from before ADR 027 never does.
+- the description of the search tool, as the client shows it, does not have the words
+  `Also follow the limits it sets`. If they are missing, restart the gateway and reconnect
+  the client, then look again. Finding only `index_notice` is not enough: the older rule has
+  it too. An image from before the
+  [amendment of ADR 027](adr/027-serve-without-invalid-records.md#amendment-2026-12-29-the-notice-forbids-any-clearance)
+  never has these words.
 
 **Steps.**
 
@@ -440,7 +444,10 @@ something is stored outside the known folders, or search is out of date. The log
 | `SERVING_PREVIOUS_INDEX` | The rebuild at start failed. The service tries again by itself |
 
 Until it is fixed, do not trust an empty answer. A training restriction can be among the
-records left out.
+records left out. When a health or a training record can be missing, the notice also tells
+the assistant not to say that an activity, a medicine or a food is safe or allowed, even
+when the question is about something else. That stops when the notice goes away. The text
+lowers the risk and does not guarantee what the assistant says.
 
 **Outside the backup windows.** Do everything below outside them. The fix writes to the
 data repository, and a disposable container can confuse the check that a backup makes of

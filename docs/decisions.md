@@ -61,7 +61,7 @@ Five decisions shaped the system. Each one links to its architecture decision re
 | Decision | Why | ADR |
 |---|---|---|
 | One image, with its powers chosen at start | Login mode, writes and file links are start options. Without `--writable`, no write tool is offered. In production only `brain-gateway` runs, with writes on | [015](adr/015-oauth-with-github-login.md), [017](adr/017-writes-from-chat.md), [021](adr/021-gateway-backend-mode.md), [026](adr/026-retire-brain-public-and-brain-private.md) |
-| Invalid records degrade gracefully | One broken file is reported as an error code and left out of search. The other records keep working, and the answers say that something is missing, so an empty result is not taken for "it does not exist" | [012](adr/012-invalid-records-degrade-gracefully.md), [027](adr/027-serve-without-invalid-records.md) |
+| Invalid records degrade gracefully | One broken file is reported as an error code and left out of search. The other records keep working, and the answers say that something is missing, so an empty result is not taken for "it does not exist". When a health or a training record can be missing, they also tell the assistant not to clear an activity, a medicine or a food | [012](adr/012-invalid-records-degrade-gracefully.md), [027](adr/027-serve-without-invalid-records.md) |
 | Byte-preserving edits, with the server checking its own diff before each commit | A tool that appends or ticks a checkbox can never reformat or rewrite what I wrote | [019](adr/019-attach-to-existing-record.md), [020](adr/020-tracking-what-was-done.md) |
 
 ## What I would do differently

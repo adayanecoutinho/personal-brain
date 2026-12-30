@@ -41,7 +41,11 @@ PLAIN = f"{NO_CONCLUSION} Tell the owner."
 LIMITED = f"{NO_CONCLUSION} {LIMIT} Tell the owner."
 
 SAVED = "This change was saved, but search does not show it yet. Do not save it again."
-OLD = "Search is out of date: recent records and changes may not appear."
+OLD = (
+    "Search is out of date: recent records and changes may not appear. If an earlier answer from "
+    "this server said that a change was saved, it was saved then, even if it cannot be found now. "
+    "Do not save it again, now or later, just because it cannot be found."
+)
 ONE = "1 record is out of search because it has an error."
 TWO = "2 records are out of search because they have errors."
 OUTSIDE = "Something stored outside the known folders is not in search."

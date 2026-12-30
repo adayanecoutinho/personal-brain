@@ -1,5 +1,7 @@
 """When most records are invalid, the notice says so and that waiting does not fix it.
 
+When search is out of date for any other reason, a read also says not to save again.
+
 The amendment of 2026-12-30 in docs/adr/027-serve-without-invalid-records.md. Fictional data
 only. The texts are written out here on purpose, so a change in the code cannot change them too.
 """
@@ -257,7 +259,60 @@ def test_each_sentence_comes_once_and_in_order(brain):
     assert refusal(brain, "confirm_entry", both)["index_notice"] == refused
 
 
-# --- 4. how long the cause lasts ----------------------------------------------------------------
+# --- 4. search out of date for another reason ----------------------------------------------------
+
+
+@pytest.fixture(params=["failed_rebuild", "older_index"])
+def outdated(request, brain, monkeypatch):
+    """Search is out of date, and nobody knows of any record with an error."""
+    if request.param == "older_index":
+        drop_table(brain.db)
+    else:
+        monkeypatch.setattr(refresh, "build_index", broken)
+        assert brain.refresher.rebuild() is False
+    return brain
+
+
+def says_not_to_save_again(notice: str, closing: str) -> None:
+    assert notice == f"{OLD} {closing}"
+    assert notice.count("Do not save it again") == notice.count("If an earlier answer") == 1
+    assert "have errors" not in notice and "wrong place" not in notice
+
+
+@CALLERS
+@pytest.mark.parametrize("tool", READS)
+def test_every_read_says_not_to_save_again(outdated, tool, reads, closing):
+    result = ask(outdated, tool, limits.arguments_for(outdated, tool), reads)
+    assert not result.get("isError"), result
+    says_not_to_save_again(notice_in(tool, result), closing)
+
+
+@CALLERS
+@pytest.mark.parametrize("tool", REFUSED)
+def test_every_refusal_says_not_to_save_again(outdated, tool, reads, closing):
+    answer = refusal(outdated, tool, reads)
+    assert answer["error"] == "not_found"
+    says_not_to_save_again(answer["index_notice"], closing)
+
+
+@CALLERS
+@pytest.mark.parametrize("tool", WRITES)
+def test_a_write_not_indexed_for_another_reason_keeps_its_text(brain, monkeypatch, tool, reads, closing):
+    """It already says not to save again, so the text for the reads is not repeated."""
+    arguments = limits.arguments_for(brain, tool)
+    monkeypatch.setattr(refresh, "build_index", broken)
+    assert notice_in(tool, ask(brain, tool, arguments, reads)) == f"{SAVED} {closing}"
+
+
+@pytest.mark.parametrize("tool", ALL_TOOLS)
+def test_a_few_errors_in_an_up_to_date_index_do_not_mention_saving(brain, tool):
+    arguments = limits.arguments_for(brain, tool)
+    limits.lose(brain, ["health", "studies"])
+    notice = notice_in(tool, ask(brain, tool, arguments, ["health", "studies"]))
+    assert notice == f"{left_out(2)} {LIMITED}"
+
+
+# --- 5. how long the cause lasts ----------------------------------------------------------------
 
 
 def restart(brain) -> None:
@@ -366,7 +421,7 @@ def test_what_was_saved_meanwhile_is_there_once_after_the_fix(live):
         assert sum(title in p.read_text(encoding="utf-8") for p in live.root.rglob("*.md")) == 1
 
 
-# --- 5. who cannot read the domain does not learn where the errors are ---------------------------
+# --- 6. who cannot read the domain does not learn where the errors are ---------------------------
 
 
 @pytest.mark.parametrize("tool", ALL_TOOLS)
@@ -392,7 +447,7 @@ def test_a_refused_write_counts_only_the_errors_the_client_can_read(make_brain):
         assert one.notice == f"{CAUSE} {expected}{PLAIN}", domain
 
 
-# --- 6. a rebuild in the middle of an answer -----------------------------------------------------
+# --- 7. a rebuild in the middle of an answer -----------------------------------------------------
 
 
 READ_ARGUMENTS = {

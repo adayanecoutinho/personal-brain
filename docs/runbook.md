@@ -430,9 +430,10 @@ exists only in the damaged folder. Recover those commits from that folder (step
 ## 5. Some records are out of search
 
 **How you notice.** The assistant repeats a notice: some records are out of search,
-something is stored outside the known folders, or search is out of date. If it says that
-most stored records have errors or are in the wrong place, waiting does not fix it: look
-for `INDEX_MASS_INVALID`, and do not save again what was already saved. The log of
+something is stored outside the known folders, or search is out of date. When search is out
+of date, do not save again what was already saved. If the notice says that most stored
+records have errors or are in the wrong place, waiting does not fix it: look for
+`INDEX_MASS_INVALID`. The log of
 `brain-gateway` has one of these lines, with codes and counts only
 ([ADR 027](adr/027-serve-without-invalid-records.md)):
 

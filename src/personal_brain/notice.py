@@ -16,14 +16,21 @@ from .records import DOMAINS, UNREADABLE_FOLDER, RecordError
 SAVED_NOT_INDEXED = (
     "This change was saved, but search does not show it yet. Do not save it again."
 )
-OUT_OF_DATE = "Search is out of date: recent records and changes may not appear."
+# The end of both out-of-date texts. No tool deletes a record, so a second save is a duplicate.
+SAVED_EARLIER = (
+    "If an earlier answer from this server said that a change was saved, it was saved then, even "
+    "if it cannot be found now. Do not save it again, now or later, just because it cannot be "
+    "found."
+)
+OUT_OF_DATE = (
+    f"Search is out of date: recent records and changes may not appear. {SAVED_EARLIER}"
+)
 # Only when the last rebuild stopped because most files are invalid (ADR 027, amendment of
 # 2026-12-30): one text in place of OUT_OF_DATE, the other after SAVED_NOT_INDEXED.
 MASS_INVALID_OUT_OF_DATE = (
     "Search is out of date because most stored records have errors or are in the wrong place. "
-    "Waiting does not fix it: recent records and changes will not appear until this is fixed. If "
-    "an earlier answer from this server said that a change was saved, it was saved then, even if "
-    "it cannot be found now. Do not save it again, now or later, just because it cannot be found."
+    "Waiting does not fix it: recent records and changes will not appear until this is fixed. "
+    f"{SAVED_EARLIER}"
 )
 MASS_INVALID_NOT_INDEXED = (
     "Most stored records have errors or are in the wrong place, and waiting does not fix it: the "

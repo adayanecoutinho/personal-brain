@@ -88,7 +88,7 @@ Input and scope errors do not carry it, and neither does `create_upload_link`, w
 | Case | Sentence |
 |---|---|
 | The write was committed, but the index could not be rebuilt | `This change was saved, but search does not show it yet. Do not save it again.` |
-| The index is older than the repository, in any other answer | `Search is out of date: recent records and changes may not appear.` |
+| The index is older than the repository, in any other answer | `Search is out of date: recent records and changes may not appear. If an earlier answer from this server said that a change was saved, it was saved then, even if it cannot be found now. Do not save it again, now or later, just because it cannot be found.` (the part from `If an earlier answer` since the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid)) |
 | Either of the two cases above, when the last rebuild found more invalid records than valid ones | The two texts of the [amendment of 2026-12-30](#amendment-2026-12-30-the-notice-gives-the-cause-when-most-records-are-invalid) |
 | One record left out | `1 record is out of search because it has an error.` |
 | Several records left out | `N records are out of search because they have errors.`, with the number in place of N |
@@ -198,15 +198,21 @@ The descriptions do not copy the text of the notice.
 
 **Why.** With more invalid records than valid ones, the previous index stays (section 2), and the notice only said that search was out of date. In a test conversation with fictional records, the assistant saved a change once, concluded that waiting was enough, and suggested saving it again later. Waiting does not fix this failure, and a second save leaves a duplicate, because no tool deletes a record.
 
-**When.** Only when the last rebuild of the index stopped because of the guard of section 2. After any other failure, the text does not change.
+**When.** The first two texts below appear only when the last rebuild of the index stopped because of the guard of section 2. When search is out of date for any other reason, only the third text below applies.
 
-**The text.** This one takes the place of `Search is out of date: recent records and changes may not appear.`:
+**The texts.** This one takes the place of `Search is out of date: recent records and changes may not appear.`:
 
 > Search is out of date because most stored records have errors or are in the wrong place. Waiting does not fix it: recent records and changes will not appear until this is fixed. If an earlier answer from this server said that a change was saved, it was saved then, even if it cannot be found now. Do not save it again, now or later, just because it cannot be found.
 
 This one goes in the answer of a write that search does not show yet, right after `This change was saved, but search does not show it yet. Do not save it again.`, which stays:
 
 > Most stored records have errors or are in the wrong place, and waiting does not fix it: the change will not appear until this is fixed. Do not save it again later just because it cannot be found.
+
+When search is out of date for any other reason, the sentence that was already there stays and gets the same end as the first text:
+
+> Search is out of date: recent records and changes may not appear. If an earlier answer from this server said that a change was saved, it was saved then, even if it cannot be found now. Do not save it again, now or later, just because it cannot be found.
+
+It appears everywhere that sentence did, including an index from an older version and a refused write that finds a folder that cannot be listed. It does not mention records with errors. The answer of a write that search does not show yet for another reason does not change, because it already says not to save it again.
 
 The rest of the notice, its order and the rule in the tool descriptions do not change.
 
@@ -223,14 +229,13 @@ The rest of the notice, its order and the rule in the tool descriptions do not c
 | Case | Text |
 |---|---|
 | An index from an older version, and most records invalid | The first text |
-| A refused write whose scan of the disk finds a folder that cannot be listed | The general out-of-date sentence: that scan is newer than the cause in memory |
+| A refused write whose scan of the disk finds a folder that cannot be listed | The third text: that scan is newer than the cause in memory |
 | A write that was saved, and the rebuild failed for another reason | Only the sentence that was already there, without the second text |
 | A refused write, when the last rebuild already found most records invalid | The first text and the count from the disk, as before |
 | A refused write, when most records are invalid on the disk and no rebuild has found it yet | The count from the disk, as before, without the cause |
 
-**A second deliberate exception to ADR 011.** Every caller that can read some domain gets the same text, whatever domain has the errors. A caller that reads only some of the domains then learns that the whole repository has more invalid files than valid ones, and can conclude that the errors are outside what it reads. The text has no count, name, code or domain. I accept that, because the index is old for that caller too, and without the cause its assistant can suggest saving again.
+**A second deliberate exception to ADR 011.** Every caller that can read some domain gets the same text, whatever domain has the errors. A caller that reads only some of the domains then learns that the whole repository has more invalid files than valid ones, and can conclude that the errors are outside what it reads. The text has no count, name, code or domain. I accept that, because the index is old for that caller too, and without the cause its assistant can wait for something that waiting does not fix.
 
 **Limits.**
 
-- **When search is out of date for another reason, a read still does not say not to save again.** Only the answer of the write says it.
 - **The text lowers the risk. It does not guarantee what the assistant does.**
